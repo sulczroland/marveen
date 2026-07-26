@@ -52,7 +52,8 @@ agents_json="$(curl -s --max-time 10 -H "Authorization: Bearer $TOKEN" "$DASH/ap
 [[ -z "$agents_json" ]] && { log "could not reach $DASH/api/agents"; exit 1; }
 
 # Emit "name running" lines. running is true/false.
-mapfile -t rows < <(printf '%s' "$agents_json" | python3 -c "
+rows=()
+while IFS= read -r line; do rows+=("$line"); done < <(printf '%s' "$agents_json" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)
 a=d if isinstance(d,list) else d.get('agents',[])

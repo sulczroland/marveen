@@ -182,7 +182,10 @@ def read_transcript(transcript_path):
 def log(progress_dir, msg):
     try:
         with open(os.path.join(progress_dir, "debug.log"), "a", encoding="utf-8") as f:
-            f.write(f"[watchdog {time.strftime('%H:%M:%S')}] {msg}\n")
+            # %Z is not decoration: this log gets compared against Telegram channel
+            # timestamps, which arrive in UTC with a Z postfix. Without the zone a reader
+            # sees a 2h gap and reports a phantom finding -- or writes off a real one.
+            f.write(f"[watchdog {time.strftime('%H:%M:%S %Z')}] {msg}\n")
     except Exception:
         pass
 

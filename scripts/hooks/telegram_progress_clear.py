@@ -56,13 +56,14 @@ def log(sd, msg):
     if telegram_log is not None:
         telegram_log.write(pdir, "clear", msg)
         return
-    # Helper missing (partial install): degrade to the old unstamped line
-    # rather than break the hook. Losing the stamp is worse than nothing,
-    # but losing the CHANNEL is worse than losing the stamp.
+    # Helper missing (partial install): degrade to an unstamped line rather
+    # than break the hook. The writer tag stays -- see telegram_progress.py.
+    # The [enforce]/[stop] tags inside the message are kept everywhere: unlike
+    # submit's, they name distinct code paths, not the writer.
     try:
         os.makedirs(pdir, exist_ok=True)
         with open(os.path.join(pdir, "debug.log"), "a", encoding="utf-8") as f:
-            f.write(msg + "\n")
+            f.write(f"[clear] {msg}\n")
     except Exception:
         pass
 

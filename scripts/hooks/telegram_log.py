@@ -19,9 +19,13 @@ FORMAT: `YYYY-MM-DD HH:MM:SS TZ [writer] message`
     reader sees a 2h gap against UTC channel timestamps and reports a phantom
     finding -- or writes off a real one.
 
-The writers keep their own `[submit]` / `[enforce]` tags inside the message, so the
-`writer` argument names the PROCESS (submit, clear, watchdog, fallback) and the tag
-names the code path. Both are useful; neither replaces the other.
+The `writer` argument names the PROCESS (submit, clear, watchdog, fallback). A message
+keeps an inline tag ONLY when that tag names something the process does not -- a code
+path. `[enforce]` and `[stop]` in the clear hook qualify: one writer, two paths.
+`[submit]` and `[fallback-send]` did not, and the helper's first run printed
+`[submit] [submit] sid=...`. That was caught before install, not in production, and
+only because the install lagged the commit -- the format was asserted here and
+contradicted six lines away in the caller.
 
 Failure is silent BY DESIGN: a debug log that raises would take down the hook it is
 instrumenting. Every caller also wraps the import in try/except, so a missing copy of

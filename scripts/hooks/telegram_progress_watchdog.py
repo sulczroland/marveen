@@ -36,7 +36,13 @@ Standalone: scans every agent's per-agent telegram state dir. No marveen src
 dependency; only Python stdlib + the `tmux` binary. Bot API base is overridable
 via TELEGRAM_API_BASE (tests point it at a local stub).
 """
-import os, glob, json, time, subprocess, urllib.request
+import os, sys, glob, json, time, subprocess, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import telegram_log  # noqa: E402
+except ImportError:
+    telegram_log = None
+
 
 # State dirs to scan: per-agent dirs under the fleet, plus the default dir.
 # No hardcoded user paths -- derive from $HOME (override with MARVEEN_ROOT).
@@ -180,11 +186,17 @@ def read_transcript(transcript_path):
 
 
 def log(progress_dir, msg):
+    """One stamped line into the shared debug log. See telegram_log.py.
+    448114b added %Z here and only here -- because each writer had its own
+    copy of this function. The shared helper is what stops the next fix from
+    landing on one of four again; it also adds the DATE, which %Z alone did
+    not: a log spanning midnight is unorderable without it, and that is what
+    blocked verifying the %Z fix from the output."""
+    if telegram_log is not None:
+        telegram_log.write(progress_dir, "watchdog", msg)
+        return
     try:
         with open(os.path.join(progress_dir, "debug.log"), "a", encoding="utf-8") as f:
-            # %Z is not decoration: this log gets compared against Telegram channel
-            # timestamps, which arrive in UTC with a Z postfix. Without the zone a reader
-            # sees a 2h gap and reports a phantom finding -- or writes off a real one.
             f.write(f"[watchdog {time.strftime('%H:%M:%S %Z')}] {msg}\n")
     except Exception:
         pass

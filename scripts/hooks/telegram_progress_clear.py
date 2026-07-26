@@ -27,6 +27,12 @@ decision JSON when blocking. Token/state dir resolution mirrors the plugin
 (TELEGRAM_STATE_DIR else default).
 """
 import sys, os, json, glob, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import telegram_log  # noqa: E402
+except ImportError:
+    telegram_log = None
+
 
 INSTRUCTION = (
     "KÖTELEZŐ: erre a Telegram-üzenetre még NEM küldtél választ a Telegram "
@@ -45,9 +51,17 @@ def state_dir():
 
 
 def log(sd, msg):
+    """One stamped line into the shared debug log. See telegram_log.py."""
+    pdir = os.path.join(sd, "progress")
+    if telegram_log is not None:
+        telegram_log.write(pdir, "clear", msg)
+        return
+    # Helper missing (partial install): degrade to the old unstamped line
+    # rather than break the hook. Losing the stamp is worse than nothing,
+    # but losing the CHANNEL is worse than losing the stamp.
     try:
-        os.makedirs(os.path.join(sd, "progress"), exist_ok=True)
-        with open(os.path.join(sd, "progress", "debug.log"), "a", encoding="utf-8") as f:
+        os.makedirs(pdir, exist_ok=True)
+        with open(os.path.join(pdir, "debug.log"), "a", encoding="utf-8") as f:
             f.write(msg + "\n")
     except Exception:
         pass

@@ -64,10 +64,15 @@ WATCHDOG="$DEST_DIR/telegram_progress_watchdog.py"
 # Agent-invoked CLI (not a settings.json hook): the Bot API fallback sender that
 # clears the placeholder on manual delivery so the Stop hook never re-sends.
 FALLBACK_SEND="$DEST_DIR/telegram_fallback_send.py"
+# Shared, imported by the four writers -- NOT a hook itself. It has to be copied
+# with them: each writer wraps the import in try/except and degrades to unstamped
+# lines if it is missing, so a partial install is silent. That is the safe failure
+# mode, but it is still a failure -- the point of the helper is the timestamp.
+LOG_HELPER="$DEST_DIR/telegram_log.py"
 
 for f in telegram_progress.py telegram_progress_clear.py \
          telegram_progress_reply_clear.py telegram_progress_watchdog.py \
-         telegram_fallback_send.py; do
+         telegram_fallback_send.py telegram_log.py; do
   if [ ! -f "$SRC_DIR/$f" ]; then
     echo "❌ Source hook not found: $SRC_DIR/$f" >&2
     exit 1
@@ -80,6 +85,7 @@ cp "$SRC_DIR/telegram_progress_clear.py"       "$STOP_HOOK"
 cp "$SRC_DIR/telegram_progress_reply_clear.py" "$REPLY_HOOK"
 cp "$SRC_DIR/telegram_progress_watchdog.py"    "$WATCHDOG"
 cp "$SRC_DIR/telegram_fallback_send.py"        "$FALLBACK_SEND"
+cp "$SRC_DIR/telegram_log.py"                  "$LOG_HELPER"
 chmod +x "$SUBMIT_HOOK" "$STOP_HOOK" "$REPLY_HOOK" "$WATCHDOG" "$FALLBACK_SEND"
 echo "✓ Hooks installed in $DEST_DIR"
 

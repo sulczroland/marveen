@@ -121,6 +121,23 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
       // coordinator inserts directly into the DB, bypassing this endpoint.
       json(res, { error: 'Invalid recipient: use "<system>/<agent>" (slash) for a federated address, not the "federation:x:y" source form' }, 400)
       return true
+    } else if (!isKnownAgent(sanitizeAgentIdent(storedTo))) {
+      // Recipient-authentication, the missing half of the `from` check above.
+      // The endpoint validated the SENDER since the impersonation guard, but
+      // never the RECIPIENT -- so a `to` that matches no agent was accepted
+      // with 200, queued, and then waited forever. Measured on the live queue:
+      // four such rows in five months (`sales` x2, `tars + plex`, a numeric id).
+      // The `tars + plex` one was mine: I meant it as a multi-recipient send,
+      // there is no support for that, and nothing said so. HTTP 200 + status
+      // 'pending' reads as "delivered eventually" on every dashboard.
+      //
+      // REJECTING is right HERE, unlike the homoglyph warning below: the sender
+      // sees the error immediately and can re-send to a valid id, so nothing is
+      // lost. The homoglyph case is the opposite -- rejecting would drop a long
+      // report over one character, so that one only warns.
+      logger.warn({ from: from.trim(), to: storedTo }, 'Rejected /api/messages POST to unregistered recipient')
+      json(res, { error: `unknown recipient '${storedTo}' -- to must be a registered fleet agent id, or "<system>/<agent>" for a federated one. Multiple recipients are not supported: send one message each.` }, 403)
+      return true
     }
     // Code-side enforcement of the kanban-ref convention: rewrite any
     // `#<hex8>` token that maps to a real kanban_cards row into its

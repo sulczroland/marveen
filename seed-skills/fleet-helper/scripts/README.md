@@ -29,6 +29,29 @@ then add your own `*...*` bold markers around the escaped pieces.
 Auth-free (osascript), returns JSON, never sends and never marks read. Buckets:
 `important` / `review` / `dropped`. Real senders/keywords go in `mail_rules.json`.
 
+## homoglyph_gate.py - pre-send cyrillic/latin mixed-script check
+Run before every outbound inter-agent message; the `&&` is load-bearing so a RED never sends:
+
+```bash
+python3 homoglyph_gate.py msg.txt && curl -X POST /api/messages -d @msg.json ...
+python3 homoglyph_gate.py msg.txt --near   # widen the auto-fixable set to т/м/к
+```
+
+CYRILLIC-only (Greek is excluded -- on real corpora every Greek+Latin token was math
+notation like `cos<phi>`), and the signal is mixed script INSIDE ONE TOKEN, not a raw
+character search (that returns tens of thousands of hits from language packs and
+non-Latin content). Quoting a bad character in a message counts as RED -- write it as
+`[U+XXXX]` instead.
+
+Each finding is classified AUTO (every cyrillic char has a visual partner that ALSO
+carries the same phonetic value) or MANUAL (decide by hand) -- never auto-applied. The
+visual-partner table is the load-bearing parameter and is written out in the module
+(`CYR_TO_LATIN_STRICT` / `CYR_AMBIGUOUS` / `CYR_TO_LATIN_NEAR` / `PHONETIC_ONLY`), because a
+table that looks "obviously safe" is not: а cyrillic с and р LOOK identical to latin c/p but
+SOUND like s/r, so a naive visual-only table silently turns `harmat` into `hapmat`. See
+`verify_homoglyph_gate.py` for the pinned bad-substitution cases and run it after touching
+the table.
+
 ## The heartbeat gate pattern (the interesting part)
 
 Frequent agent "heartbeats" (periodic checks every N minutes) often wake the LLM
@@ -76,10 +99,12 @@ Scheduling caveats (learned the hard way in a live test):
 
 ## Layout
 ```
-fleet.py                 # shared lib + CLI
-mail_triage.py           # unread-mail filter
-gate_example.py          # reference heartbeat gate (keep-alive == the gate call)
-mail_rules.example.json  # copy to mail_rules.json (gitignored) with real values
+fleet.py                    # shared lib + CLI
+mail_triage.py              # unread-mail filter
+gate_example.py             # reference heartbeat gate (keep-alive == the gate call)
+homoglyph_gate.py           # pre-send cyrillic/latin mixed-script check
+verify_homoglyph_gate.py    # pins the known-bad substitutions, run after editing the table
+mail_rules.example.json     # copy to mail_rules.json (gitignored) with real values
 ```
 
 ## Safety notes

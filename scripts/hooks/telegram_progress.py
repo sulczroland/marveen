@@ -41,13 +41,15 @@ def log(sd, msg):
     if telegram_log is not None:
         telegram_log.write(pdir, "submit", msg)
         return
-    # Helper missing (partial install): degrade to the old unstamped line
-    # rather than break the hook. Losing the stamp is worse than nothing,
-    # but losing the CHANNEL is worse than losing the stamp.
+    # Helper missing (partial install): degrade to an unstamped line rather
+    # than break the hook. Losing the stamp is worse than nothing, but losing
+    # the CHANNEL is worse than losing the stamp. The writer tag stays even
+    # here -- four writers share one debug.log, and an untagged line in it
+    # cannot be attributed to any of them.
     try:
         os.makedirs(pdir, exist_ok=True)
         with open(os.path.join(pdir, "debug.log"), "a", encoding="utf-8") as f:
-            f.write(msg + "\n")
+            f.write(f"[submit] {msg}\n")
     except Exception:
         pass
 
@@ -109,11 +111,11 @@ def main():
     blocks = re.findall(r'<channel\b[^>]*\bsource="[^"]*telegram[^"]*"[^>]*>', prompt)
     if not blocks:
         return  # not a telegram turn — stay silent
-    log(sd, f"[submit] sid={sid} blocks={len(blocks)} state_dir={sd}")
+    log(sd, f"sid={sid} blocks={len(blocks)} state_dir={sd}")
 
     tok = token(sd)
     if not tok:
-        log(sd, "[submit] no token found")
+        log(sd, "no token found")
         return
 
     pending = []
@@ -126,7 +128,7 @@ def main():
         src_mid = mid.group(1) if mid else None
         # Dedup: skip if a sibling invocation already handled this inbound msg.
         if not claim(os.path.join(sd, "progress"), sid, src_mid):
-            log(sd, f"[submit] dedup skip src={src_mid}")
+            log(sd, f"dedup skip src={src_mid}")
             continue
         # Note: no reaction on the user's message — the "Dolgozom rajta…"
         # placeholder already signals receipt, so a reaction would be redundant
@@ -140,7 +142,7 @@ def main():
                     entry["transcript_path"] = transcript_path
                 pending.append(entry)
         except Exception as e:
-            log(sd, f"[submit] placeholder failed: {e}")
+            log(sd, f"placeholder failed: {e}")
 
     if pending:
         path = os.path.join(sd, "progress", f"{sid}.json")
@@ -151,9 +153,9 @@ def main():
             old = []
         try:
             json.dump(old + pending, open(path, "w"))
-            log(sd, f"[submit] stored {len(pending)} placeholder(s)")
+            log(sd, f"stored {len(pending)} placeholder(s)")
         except Exception as e:
-            log(sd, f"[submit] store failed: {e}")
+            log(sd, f"store failed: {e}")
 
 
 if __name__ == "__main__":

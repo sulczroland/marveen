@@ -65,13 +65,12 @@ def log(sd, msg):
     if telegram_log is not None:
         telegram_log.write(pdir, "fallback", msg)
         return
-    # Helper missing (partial install): degrade to the old unstamped line
-    # rather than break the hook. Losing the stamp is worse than nothing,
-    # but losing the CHANNEL is worse than losing the stamp.
+    # Helper missing (partial install): degrade to an unstamped line rather
+    # than break the hook. The writer tag stays -- see telegram_progress.py.
     try:
         os.makedirs(pdir, exist_ok=True)
         with open(os.path.join(pdir, "debug.log"), "a", encoding="utf-8") as f:
-            f.write(msg + "\n")
+            f.write(f"[fallback] {msg}\n")
     except Exception:
         pass
 
@@ -116,14 +115,14 @@ def clear_placeholder(sd, sid, chat_id, tok):
             api(tok, "deleteMessage",
                 {"chat_id": p.get("chat_id"), "message_id": p.get("message_id")})
         except Exception as e:
-            log(sd, f"[fallback-send] placeholder delete failed: {e}")
+            log(sd, f"placeholder delete failed: {e}")
     try:
         if keep:
             json.dump(keep, open(path, "w"))
         else:
             os.remove(path)
     except Exception as e:
-        log(sd, f"[fallback-send] pend trim failed: {e}")
+        log(sd, f"pend trim failed: {e}")
 
 
 def parse_args(argv):
@@ -169,7 +168,7 @@ def main():
     # does not re-deliver the same answer.
     clear_placeholder(sd, sid, chat_id, tok)
     mid = (resp.get("result") or {}).get("message_id")
-    log(sd, f"[fallback-send] delivered chat={chat_id} message_id={mid} "
+    log(sd, f"delivered chat={chat_id} message_id={mid} "
             f"(placeholder cleared) sid={sid}")
     # Echo the API result so the agent can record the message_id.
     print(json.dumps(resp, ensure_ascii=False))

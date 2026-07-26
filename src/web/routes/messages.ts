@@ -15,6 +15,7 @@ import { isKnownAgent } from '../agent-config.js'
 import { OWNER_NAME } from '../../config.js'
 import { readBody, json, jsonMaybeGzip } from '../http-helpers.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
+import { mixedScriptWarnings } from '../mixed-script.js'
 import { parseQualifiedId, formatQualifiedId } from '../federation/address.js'
 import { getFederationConfig } from '../federation/config.js'
 import type { RouteContext } from './types.js'
@@ -133,6 +134,21 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
     const trimmedOriginNote = origin_note?.trim().slice(0, 120) || null
     const msg = createAgentMessage(from.trim(), storedTo, normalizedContent, trimmedOriginNote)
     logger.info({ id: msg.id, from: msg.from_agent, to: msg.to_agent, originNote: msg.origin_note }, 'Agent message created')
+    // Cyrillic-homoglyph warning -- WARNS, never rejects. Two reasons the gate
+    // does not block: (1) dropping a 4000-character measurement report over one
+    // character is worse than the homoglyph, and with the queue backed up a
+    // re-send is not guaranteed; (2) a blocking gate gets routed around
+    // (paraphrase instead of code point), which hides the phenomenon instead of
+    // removing it. Logging it makes "how often did the gate fire" DATA for the
+    // first time -- until now we only ever counted the hits that survived.
+    const warnings = mixedScriptWarnings(normalizedContent)
+    if (warnings.length > 0) {
+      logger.warn({ id: msg.id, from: msg.from_agent, to: msg.to_agent, warnings }, 'Agent message contains mixed-script tokens')
+      // Additive field, and ONLY when non-empty: the clean-path response stays
+      // byte-identical to today, so no existing consumer changes behaviour.
+      json(res, { ...msg, warnings })
+      return true
+    }
     json(res, msg)
     return true
   }

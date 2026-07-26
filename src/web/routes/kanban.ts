@@ -328,7 +328,9 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
     // to a real card into the human-facing `#<seq>` form before persistence
     // (#75 Cuzcoo dispatch). Random hex / non-matching tokens pass through.
     const normalizedContent = normalizeKanbanRefs(content, getKanbanSeqByIdPrefix)
-    json(res, addKanbanComment(cardId, author, normalizedContent))
+    const comment = addKanbanComment(cardId, author, normalizedContent)
+    if (!comment) { json(res, { error: `Kártya nem található: '${cardId}'` }, 404); return true }
+    json(res, comment)
     return true
   }
 

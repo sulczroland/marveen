@@ -230,7 +230,20 @@ export async function tryHandleMessages(ctx: RouteContext): Promise<boolean> {
       // ping-pong chains (the delegator might write back, which would trigger
       // markMessageDone on this notification; we skip creating ANOTHER notification
       // when the original content is already a completion report).
-      if (done && done.from_agent !== done.to_agent && !done.content.startsWith(COMPLETION_REPORT_PREFIX)) {
+      // The completion notification's `from` is the original row's `to_agent`, taken
+      // verbatim -- so a row whose recipient is not a real agent puts that invented
+      // name into somebody's context as a message SOURCE. The POST gate rejects such
+      // a `to` at entry, but `createAgentMessage` runs from eight other places
+      // (channel ingest, the message router, federation inbox), and this path never
+      // re-checked what it was handed.
+      //
+      // A federated `to` ("<system>/<agent>") is NOT run through isKnownAgent: that
+      // helper resolves LOCAL agent directories only, so it would answer false for a
+      // legitimate federated executor and silently swallow their result notification.
+      // The federated form was already validated against the peer list on the way in.
+      const senderIsResolvable =
+        !!done && (done.to_agent.includes('/') || isKnownAgent(sanitizeAgentIdent(done.to_agent)))
+      if (done && senderIsResolvable && done.from_agent !== done.to_agent && !done.content.startsWith(COMPLETION_REPORT_PREFIX)) {
         const summary = result ? result.slice(0, 500) : '(nincs eredmény)'
         createAgentMessage(
           done.to_agent,

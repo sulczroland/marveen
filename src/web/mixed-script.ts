@@ -8,6 +8,15 @@
 // genuine occurrences across five agents, 75% of them on the word's LAST
 // letter -- exactly where nobody looks.
 //
+// THAT 75% IS A PROPERTY OF THE CORPUS, NOT OF THE PHENOMENON. It was measured
+// on GENERATED text. In IMPORTED data the same class appears at the word START
+// (kipp found two in `ws.products`, and a cached export carried `63х56х33mm`
+// with U+0445 for the `x` in a product dimension -- there the homoglyph is the
+// user's, not ours, and it is equally silent: `WHERE size = '63x56x33mm'` never
+// matches). The detector below is deliberately POSITION-BLIND for exactly this
+// reason. Anyone deriving a heuristic from the 75% must re-measure it on their
+// own corpus first -- it does not transfer.
+//
 // The client-side gate that four agents adopted works, but it is forgettable:
 // every one of them shipped at least one homoglyph AFTER writing the rule down,
 // in a message that was about homoglyphs. The endpoint is one place; a per-agent

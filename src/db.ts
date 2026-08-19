@@ -1913,7 +1913,19 @@ export function markScheduledTaskKanbanWaiting(taskName: string): string | null 
   return card.id
 }
 
-export function addKanbanComment(cardId: string, author: string, content: string): KanbanComment {
+export function addKanbanComment(cardId: string, author: string, content: string): KanbanComment | null {
+  // THE CARD HAS TO EXIST BEFORE ANYTHING IS WRITTEN. Without this the INSERT below always
+  // succeeded and the follow-up `UPDATE kanban_cards ... WHERE id = ?` silently affected 0 rows,
+  // so the caller got a 201 with a real comment object while the comment was physically stored
+  // and permanently invisible. Measured live on 2026-07-26: 3 such orphans, one of them from an
+  // empty-string card_id (NOT NULL does not forbid '').
+  //
+  // The route already handles a null return with a 404 -- that branch shipped in 974e572, but
+  // this half did not, so it was unreachable: the route asked a question this function could
+  // never answer. Its six tests have been red on main ever since (tars, 2026-08-19, found while
+  // running the suite for an unrelated fix).
+  if (!getKanbanCard(cardId)) { return null }
+
   const now = Math.floor(Date.now() / 1000)
   const info = db.prepare(
     'INSERT INTO kanban_comments (card_id, author, content, created_at) VALUES (?, ?, ?, ?)'

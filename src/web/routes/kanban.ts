@@ -249,7 +249,12 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
   }
 
   const kanbanCardMatch = path.match(/^\/api\/kanban\/([^/]+)$/)
-  if (kanbanCardMatch && method === 'PUT') {
+  // PATCH as well as PUT. updateKanbanCard() merges the posted fields over the stored
+  // card ({ ...card, ...fields }), so the handler has always had PATCH semantics -- only
+  // the method name said otherwise. A PATCH used to fall through to the router's generic
+  // 404 "Not found", which reads as "no such card" and sends the caller looking for a
+  // wrong id instead of a wrong verb (tars, card infra-kanban-api-patch-notfound).
+  if (kanbanCardMatch && (method === 'PUT' || method === 'PATCH')) {
     const id = decodeURIComponent(kanbanCardMatch[1])
     const body = await readBody(req)
     const data = JSON.parse(body.toString())

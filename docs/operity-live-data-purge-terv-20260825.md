@@ -80,7 +80,7 @@ Jelmagyarázat: ✅ MARAD -- ✂️ MEGY -- ❓ BIZONYTALAN (Roland döntse el, 
 | `billing.supplier_settlement` | 0 | ✂️ MEGY (alvállalkozói elszámolás, Roland ma este jóváhagyta) |
 | `billing.worklog_manual_split` | 0 | ✂️ MEGY (kézi bontás, Roland ma este jóváhagyta) |
 | `billing.monthly_hour_override` | 0 | ✂️ MEGY (settlement-hez kötött) |
-| `billing.billing_group`, `billing.billing_group_member` | 1 / 2 | ❓ **MÉG MINDIG NYITOTT -- Roland feltétele NEM teljesül, MÉRVE, vissza kell kérdezni.** Roland feltétele: "ha Appon-linere beállított szamlazz.hu fiók, akkor mehet". A TÉNYLEGES tartalom (lekérdezve): `billing_group.name = "TESZT juliusi megosztas (Mediad 70% / Dev Teszt 30%)"`, `group_kind = 'invoice_split'`, a 2 tag: "Mediad Kft." (70%, share_permille=700) és "Dev Teszt Kft." (30%, share_permille=300). **Ez NEM egy szamlazz.hu fiók-beállítás -- ez egy TESZT számla-megosztási arány KÉT ÜGYFÉL-CÉG között** (melyik cég hány százalékot fizet egy közös számlából). A név "TESZT"-tel kezdődik, ami erősen sugallja hogy próbaadat, de ez MÁS dolog, mint amit Roland feltétele leírt -- **a feltétel szó szerint nem teljesül, ezért nem döntöm el magamtól. Kérdés Rolandnak: ez a konkrét, "TESZT"-nek nevezett Mediad/Dev-Teszt megosztás mehet-e, annak ellenére hogy nem szamlazz.hu-fiók, hanem ügyfél-számlamegosztás?** |
+| `billing.billing_group`, `billing.billing_group_member` | 1 / 2 | ✂️ **MEGY -- Roland VÉGLEGES döntése ("számla megosztási arány törölhető"), a mért tartalom (TESZT juliusi megosztas, Mediad 70% / Dev Teszt 30%, invoice_split) ismeretében.** |
 
 ### Ticket-oldal (Roland: megy)
 | Tábla | Sorszám | Döntés |
@@ -116,21 +116,22 @@ elakadunk).
 9. **`billing.worklog_manual_split`**
 10. **`billing.supplier_settlement`**
 11. **`project.worklog`** (a fenti összes rá mutató tábla után -- worklog-ra mutat: settlement_allocation már törölve, manual_split már törölve, supplier_settlement már törölve, settlement már törölve, ticket -- ha még nem CASCADE-elt, azt is előbb)
-12. **`support.ticket`** (CASCADE-eli a message/attachment sorokat, ha még megvannak)
-13. **`iam.project_access`**
-14. **`project.project_member`** (ÉLŐ tábla -- 4 REST-modul olvassa/írja: restOperityWorklog, restOperityProject, restOperityStaff, restOperitySupport; ez dönti el, ki vehet fel órát/ticketet egy projektre). **`project.project_person` KIVÉVE a sorrendből -- MÉRVE, van rá ok:** `project.project_person`-t **NULLA helyen olvassa/írja a jelenlegi PHP-kód** (ez a negatív állítás pozitív kontrollal együtt mérve: UGYANAZZAL a kereséssel a testvér-táblára, `project_member`-re, 4 találat jön -- tehát a keresési módszer maga működik, a 0 nem vak grep). **ÉS a tábla sorszáma is 0** (`SELECT count(*) FROM project.project_person` -- külön leellenőrizve, nem a korábbi mérésre hagyatkozva). Egy 0 soros, 0 kódhivatkozású táblán nincs mit törölni -- ezért ez a lépés a sorrendből kikerül, nem azért mert nem számít, hanem mert nincs tartalma, amin végrehajtható lenne.
-15. **`project.bill_rate`** (mindkét sor MEGY -- ld. 1. szakasz, MÉRVE sor-szinten), **`project.cost_rate`** (6 sor MARAD, 2 sor MEGY -- ld. 1. szakasz, MÉRVE sor-szinten), **`project.hour_multiplier`** (minden sor MEGY, 0 sor ma)
-16. **`project.project_task_type`** (projekt+feladattípus availability-junction -- a feladattípus MARAD, ez a sor megy)
-17. **`project.project_customer`** (csak EZUTÁN -- minden rá mutató sor már törölve)
-18. **`project.project`** (csak EZUTÁN -- a `parent_project_mid` önhivatkozás miatt egy mélyebb fát BELÜLRŐL KIFELÉ kell törölni, ha valaha lesz alprojekt-adat; ma 1 sor, nincs fa)
-19. **`iam.password_reset_mail_outbox`** (független az összes fentitől, bármikor mehet)
+12. **`billing.billing_group_member`**, majd **`billing.billing_group`** (Roland végleges döntése: megy -- ide kerül, mert `billing_group`-ra mutat a settlement_allocation(3.), invoice(6.), performance_certificate(7.) ÉS a worklog(11.) is (`id_m_billing_billing_group`/`id_m_billing_billing_group_supplier`) -- ezeknek MIND törölve kell lenniük előbb, ezért ez a lépés csak a 11. UTÁN jöhet, nem korábban)
+13. **`support.ticket`** (CASCADE-eli a message/attachment sorokat, ha még megvannak)
+14. **`iam.project_access`**
+15. **`project.project_member`** (ÉLŐ tábla -- 4 REST-modul olvassa/írja: restOperityWorklog, restOperityProject, restOperityStaff, restOperitySupport; ez dönti el, ki vehet fel órát/ticketet egy projektre). **`project.project_person` KIVÉVE a sorrendből -- MÉRVE, van rá ok:** `project.project_person`-t **NULLA helyen olvassa/írja a jelenlegi PHP-kód** (ez a negatív állítás pozitív kontrollal együtt mérve: UGYANAZZAL a kereséssel a testvér-táblára, `project_member`-re, 4 találat jön -- tehát a keresési módszer maga működik, a 0 nem vak grep). **ÉS a tábla sorszáma is 0** (`SELECT count(*) FROM project.project_person` -- külön leellenőrizve, nem a korábbi mérésre hagyatkozva). Egy 0 soros, 0 kódhivatkozású táblán nincs mit törölni -- ezért ez a lépés a sorrendből kikerül, nem azért mert nem számít, hanem mert nincs tartalma, amin végrehajtható lenne.
+16. **`project.bill_rate`** (mindkét sor MEGY -- ld. 1. szakasz, MÉRVE sor-szinten), **`project.cost_rate`** (6 sor MARAD, 2 sor MEGY -- ld. 1. szakasz, MÉRVE sor-szinten), **`project.hour_multiplier`** (minden sor MEGY, 0 sor ma)
+17. **`project.project_task_type`** (projekt+feladattípus availability-junction -- a feladattípus MARAD, ez a sor megy)
+18. **`project.project_customer`** (csak EZUTÁN -- minden rá mutató sor már törölve)
+19. **`project.project`** (csak EZUTÁN -- a `parent_project_mid` önhivatkozás miatt egy mélyebb fát BELÜLRŐL KIFELÉ kell törölni, ha valaha lesz alprojekt-adat; ma 1 sor, nincs fa)
+20. **`iam.password_reset_mail_outbox`** (független az összes fentitől, bármikor mehet)
 
-**A `billing.subscription*` lánc VÁLTOZATLAN marad a fenti 19 lépés egyikében sem** -- ez a
+**A `billing.subscription*` lánc VÁLTOZATLAN marad a fenti 20 lépés egyikében sem** -- ez a
 0. szakasz mérésének a következménye, nem feltételezés.
 
 ### 2.1 Ellenőrző lekérdezés MINDEN lépés UTÁN (marveen kikötése, 2026-08-25 22:2x)
 
-A 19 lépés SORRENDJE önmagában nem elég -- a `NO ACTION` FK-k ugyan hangosan megállítanak egy
+A 20 lépés SORRENDJE önmagában nem elég -- a `NO ACTION` FK-k ugyan hangosan megállítanak egy
 ROSSZ sorrendű törlést, de nem mondják meg, hogy egy JÓ sorrendű lépés ténylegesen célba ért-e
 (pl. egy elgépelt `WHERE`, egy nem commitolt tranzakció, vagy egy megszakadt futás). Ezért minden
 lépés UTÁN, mielőtt a következőre lépnénk, futtatni kell a hozzá tartozó ellenőrzést -- ha egy
@@ -149,14 +150,15 @@ lépés eredménye nem egyezik a várttal, MEGÁLLNI, nem továbblépni.
 | 9 | `billing.worklog_manual_split` | `SELECT count(*) FROM billing.worklog_manual_split;` | 0 |
 | 10 | `billing.supplier_settlement` | `SELECT count(*) FROM billing.supplier_settlement;` | 0 |
 | 11 | `project.worklog` | `SELECT count(*) FROM project.worklog;` | 0 |
-| 12 | `support.ticket` | `SELECT count(*) FROM support.ticket;` ÉS `SELECT count(*) FROM support.ticket_message;` ÉS `SELECT count(*) FROM support.ticket_message_attachment;` | mind 0 -- ha a 2. lépést kihagytad és a CASCADE-ra hagyatkoztál, itt derül ki, hogy tényleg lement-e |
-| 13 | `iam.project_access` | `SELECT count(*) FROM iam.project_access WHERE id_m_project_project = ANY(<törölt project.project.m_id lista>);` | 0 (ma teljes táblás 0 sor van, tehát ez a lépés ma triviálisan teljesül) |
-| 14 | `project.project_member` (a `project.project_person`-t a lépésből is kivettük -- 0 sor, 0 kódhivatkozás, ld. lépéssorrend 14. pontja) | `SELECT count(*) FROM project.project_member;` | 0 |
-| 15 | `project.bill_rate` / `cost_rate` / `hour_multiplier` | `SELECT count(*) FROM project.bill_rate;` ÉS `SELECT count(*) FROM project.cost_rate WHERE id_m_project_project = 7;` (csak a "Healz2"-höz kötött override-ok) ÉS `SELECT count(*) FROM project.hour_multiplier;` | `bill_rate` 0 (mindkét sor megy), a `cost_rate`-es szűkített lekérdezés 0 (a 2 Healz2-override elment), **DE a teljes `SELECT count(*) FROM project.cost_rate;` eredménye 6 marad -- ha ez 0-ra esik, TÚL SOK sort töröltünk, MEGÁLLNI**, `hour_multiplier` 0 |
-| 16 | `project.project_task_type` | `SELECT count(*) FROM project.project_task_type;` | 0 |
-| 17 | `project.project_customer` | `SELECT count(*) FROM project.project_customer;` ÉS egy `LEFT JOIN`-os árva-kereső az ÖSSZES, project_customer-re mutató táblára (a fenti 1--16. lépés táblái) | 0, és az árva-kereső üres eredményt ad |
-| 18 | `project.project` | `SELECT count(*) FROM project.project;` | 0 |
-| 19 | `iam.password_reset_mail_outbox` | `SELECT count(*) FROM iam.password_reset_mail_outbox;` | 0 |
+| 12 | `billing.billing_group_member` / `billing.billing_group` | `SELECT count(*) FROM billing.billing_group_member;` ÉS `SELECT count(*) FROM billing.billing_group;` | mindkettő 0 |
+| 13 | `support.ticket` | `SELECT count(*) FROM support.ticket;` ÉS `SELECT count(*) FROM support.ticket_message;` ÉS `SELECT count(*) FROM support.ticket_message_attachment;` | mind 0 -- ha a 2. lépést kihagytad és a CASCADE-ra hagyatkoztál, itt derül ki, hogy tényleg lement-e |
+| 14 | `iam.project_access` | `SELECT count(*) FROM iam.project_access WHERE id_m_project_project = ANY(<törölt project.project.m_id lista>);` | 0 (ma teljes táblás 0 sor van, tehát ez a lépés ma triviálisan teljesül) |
+| 15 | `project.project_member` (a `project.project_person`-t a lépésből is kivettük -- 0 sor, 0 kódhivatkozás, ld. lépéssorrend 15. pontja) | `SELECT count(*) FROM project.project_member;` | 0 |
+| 16 | `project.bill_rate` / `cost_rate` / `hour_multiplier` | `SELECT count(*) FROM project.bill_rate;` ÉS `SELECT count(*) FROM project.cost_rate WHERE id_m_project_project = 7;` (csak a "Healz2"-höz kötött override-ok) ÉS `SELECT count(*) FROM project.hour_multiplier;` | `bill_rate` 0 (mindkét sor megy), a `cost_rate`-es szűkített lekérdezés 0 (a 2 Healz2-override elment), **DE a teljes `SELECT count(*) FROM project.cost_rate;` eredménye 6 marad -- ha ez 0-ra esik, TÚL SOK sort töröltünk, MEGÁLLNI**, `hour_multiplier` 0 |
+| 17 | `project.project_task_type` | `SELECT count(*) FROM project.project_task_type;` | 0 |
+| 18 | `project.project_customer` | `SELECT count(*) FROM project.project_customer;` ÉS egy `LEFT JOIN`-os árva-kereső az ÖSSZES, project_customer-re mutató táblára (a fenti 1--17. lépés táblái) | 0, és az árva-kereső üres eredményt ad |
+| 19 | `project.project` | `SELECT count(*) FROM project.project;` | 0 |
+| 20 | `iam.password_reset_mail_outbox` | `SELECT count(*) FROM iam.password_reset_mail_outbox;` | 0 |
 
 **Ha bármelyik sor nem a várt eredményt adja: MEGÁLLNI azon a lépésen, nem folytatni a
 sorrendben.** Egy elakadt lépés után enélkül nem lehetne tudni, meddig jutott a végrehajtás.
@@ -198,20 +200,37 @@ Ez a próba-visszatöltés NEM ennek a tervnek a felelőssége végrehajtani -- 
 
 ---
 
-## 5. Nyitott kérdések állapota (2026-08-25 22:4x frissítés)
+## 5. Nyitott kérdések állapota -- LEZÁRVA (2026-08-25 23:0x frissítés)
 
-**LEZÁRVA, Roland végleges döntése alapján:**
+**Roland mind a négy kérdésre végleges döntést hozott, a tervben NULLA nyitott pont maradt:**
 1. `billing.invoice` -- MIND a 7 sor megy (előfizetés-alapú is).
-2. `project.bill_rate` / `project.cost_rate` -- Roland állítása ("felhasználóhoz vannak beállítva") sor-szinten MÉRVE: `bill_rate` 2/2 sora project_customer-kötött, MEGY; `cost_rate` 8 sorából 6 tisztán személy-alapú (MARAD), 2 a törlődő "Healz2" projekthez kötött override (MEGY) -- Roland állítása RÉSZBEN igaz, a pontos megosztás fent (1. szakasz) és a 2.1 ellenőrző táblában (15. sor) áll.
+2. `project.bill_rate` / `project.cost_rate` -- Roland állítása ("felhasználóhoz vannak beállítva") sor-szinten MÉRVE, és SZERKEZETILEG csak részben lehetett igaz: `bill_rate`-en NINCS is személy-mező, tehát az állítás erre a táblára nem is értelmezhető -- mindkét sora project_customer-kötött, MEGY. `cost_rate` 8 sorából 6 tisztán személy-alapú (MARAD), 2 a törlődő "Healz2" projekthez kötött override (MEGY, az egyik Roland saját sora) -- a pontos megosztás fent (1. szakasz) és a 2.1 ellenőrző táblában (16. sor) áll.
+3. `billing.billing_group` / `billing_group_member` -- Roland VÉGLEGES döntése ("számla megosztási arány törölhető") a mért tartalom ismeretében: MEGY. Bekerült a törlési sorrendbe (12. lépés).
 4. `support.api_client` -- MEGY, teszt fiók, nincs valós integráció.
 
-**MÉG NYITVA, MÉRVE, Roland feltétele NEM teljesül -- vissza kell kérdezni:**
-3. `billing.billing_group` / `billing_group_member` -- Roland feltétele ("ha Appon-linere beállított szamlazz.hu fiók") NEM teljesül: a tényleges tartalom egy "TESZT juliusi megosztas (Mediad 70% / Dev Teszt 30%)" nevű, `invoice_split` típusú számla-megosztási arány két ügyfél-cég között. **Kérdés Rolandnak: ez a konkrét, TESZT-nek nevezett rekord mehet-e, annak ellenére hogy nem szamlazz.hu-fiók, hanem ügyfél-számlamegosztás?**
-
-**EGYÉB, NEM Roland-döntés, hanem VÉGREHAJTÁSI RÉSZLET:**
+**Végrehajtási részletek (nem Roland-döntés):**
 5. `sys__files` + lemezen lévő fájlok -- marveen döntése: külön, végrehajtás UTÁNI lépés (ld. 3. szakasz indoklása).
-6. `project.project_person` vs `project.project_member` -- a lépéssorrendből (14. pont) mostantól KIVÉVE: MÉRVE, hogy 0 sort tartalmaz ÉS 0 helyen hivatkozza a jelenlegi PHP-kód (pozitív kontrollal, ugyanaz a keresés a `project_member`-re 4 találatot ad). Egy 0 soros, kódilag halott táblán nincs mit végrehajtani -- ez okstatás, nem mulasztás.
+6. `project.project_person` vs `project.project_member` -- a lépéssorrendből (15. pont) KIVÉVE: MÉRVE, hogy 0 sort tartalmaz ÉS 0 helyen hivatkozza a jelenlegi PHP-kód (pozitív kontrollal, ugyanaz a keresés a `project_member`-re 4 találatot ad).
 
-**A tervben mostantól NULLA Roland-döntést igénylő nyitott pont maradt -- egyetlen, MÉRÉSSEL alátámasztott visszakérdezés van (a 3. pont), ami nem az én döntésem.**
+**A TERV EZZEL TELJES: nincs benne se nyitott kérdés, se jelölt bizonytalanság.**
 
-Semmi a fentiek közül nem indul el, amíg ezekre nincs válasz.
+---
+
+## 6. Végrehajtás -- MI JÖN EZUTÁN, és mi NEM (marveen kikötése, 2026-08-25 23:1x)
+
+**A terv végrehajtása visszafordíthatatlan. Ez már más műfaj, mint a tervezés.**
+
+- **NEM indul el ma este.**
+- **NEM készül hozzá futtatható törlő-script sem ma, sem addig, amíg az alábbi (1)-(2) lépés nem
+  zárult sikeresen.** Egy kész script mellett a kérdés már nem az, hogy "mit törlünk", hanem hogy
+  "elindítsuk-e azt, ami készen áll" -- a kettő között az a különbség, hogy melyiket lehet még
+  meggondolni.
+
+**Holnap, ebben a sorrendben:**
+1. Roland mentésének visszatöltése egy KLÓNBA, és annak BIZONYÍTÁSA, hogy a visszatöltés
+   ténylegesen működik (nem csak feltételezve, ld. 4. szakasz) -- kapcsolódás, alap-számok
+   egyezése, alkalmazás-szintű bejelentkezés.
+2. A fenti 20 lépés végigfuttatása a KLÓNON, a 2.1 szakasz ellenőrző lekérdezéseivel EGYÜTT,
+   minden lépés után.
+3. **CSAK ha mind a (1), mind a (2) tiszta**, kérünk Rolandtól GO-t az éles végrehajtásra --
+   ez egy KÜLÖN, kifejezett jóváhagyás, nem ennek a tervnek a jóváhagyásából következik automatikusan.

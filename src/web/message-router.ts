@@ -257,6 +257,50 @@ let _tickRunning = false
 
 // Max messages drained per 5s tick; a larger backlog rolls to the next tick.
 export const MAX_MESSAGES_PER_TICK = 25
+
+/**
+ * Pick this tick's work fairly across recipients instead of taking the
+ * globally-oldest slice.
+ *
+ * A plain `slice(0, cap)` over an oldest-first list starves every other agent
+ * as soon as ONE recipient's backlog reaches the cap: its messages fill all 25
+ * slots, so nobody else's message even enters the loop, and the busy agent's
+ * queue only drains during its own idle gaps -- which is exactly when the
+ * backlog got large. Measured 2026-08-25: one agent held 32 pending while an
+ * IDLE agent's messages sat undelivered for 20+ minutes and never appeared in
+ * a tick at all. It self-perpetuates: the fuller the queue, the harder every
+ * other recipient is locked out.
+ *
+ * Round-robin instead: one message per recipient per round, so N recipients
+ * each get a slot before anyone gets a second. Oldest-first order is preserved
+ * WITHIN each recipient's own queue (that is the ordering that matters -- a
+ * message must not overtake an older message to the SAME agent), and the
+ * per-tick wall-time bound is unchanged.
+ */
+export function selectFairTickBatch(localPending: AgentMessage[], cap: number): AgentMessage[] {
+  if (localPending.length <= cap) return localPending
+  // Map preserves insertion order, so recipients are visited in the order
+  // their oldest message appears -- the agent waiting longest goes first.
+  const byRecipient = new Map<string, AgentMessage[]>()
+  for (const m of localPending) {
+    const queue = byRecipient.get(m.to_agent)
+    if (queue) queue.push(m)
+    else byRecipient.set(m.to_agent, [m])
+  }
+  const picked: AgentMessage[] = []
+  for (let round = 0; picked.length < cap; round++) {
+    let addedThisRound = false
+    for (const queue of byRecipient.values()) {
+      if (round >= queue.length) continue
+      picked.push(queue[round])
+      addedThisRound = true
+      if (picked.length >= cap) break
+    }
+    // Every queue exhausted before the cap was reached.
+    if (!addedThisRound) break
+  }
+  return picked
+}
 // Federated (slash-qualified to_agent) messages get their own, smaller
 // per-tick budget: each attempt is an HTTPS round-trip with a 5s timeout
 // inside the serialized tick, so the cap bounds how long federation can hold
@@ -431,7 +475,7 @@ export async function runMessageRouterTick(): Promise<void> {
     // rest roll to the next 5s tick. Bounds a single tick's wall-time so a
     // backlog (e.g. after a delivery stall) can never make one tick run long
     // and starve the event loop -- the slow-tick half of the progressive-hang
-    // pattern. Ordering is preserved (oldest first) so nothing is starved.
+    // pattern.
     //
     // Federated (slash-qualified) recipients are split out FIRST: they must
     // never reach the local path (agentSessionName / readAgentRemoteHost would
@@ -441,7 +485,7 @@ export async function runMessageRouterTick(): Promise<void> {
     const localPending: AgentMessage[] = []
     const federatedPending: AgentMessage[] = []
     for (const m of allPending) (isQualifiedId(m.to_agent) ? federatedPending : localPending).push(m)
-    const pending = localPending.slice(0, MAX_MESSAGES_PER_TICK)
+    const pending = selectFairTickBatch(localPending, MAX_MESSAGES_PER_TICK)
     const now = Date.now()
     // ---- update absent/present tracking for all receivers in this tick ----
     // Rebuild the stuck-detector's view of which agents are absent RIGHT NOW.

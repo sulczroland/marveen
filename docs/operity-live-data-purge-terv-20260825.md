@@ -118,7 +118,7 @@ elakadunk).
 11. **`project.worklog`** (a fenti összes rá mutató tábla után -- worklog-ra mutat: settlement_allocation már törölve, manual_split már törölve, supplier_settlement már törölve, settlement már törölve, ticket -- ha még nem CASCADE-elt, azt is előbb)
 12. **`support.ticket`** (CASCADE-eli a message/attachment sorokat, ha még megvannak)
 13. **`iam.project_access`**
-14. **`project.project_member`**, **`project.project_person`**
+14. **`project.project_member`** (ÉLŐ tábla -- 4 REST-modul olvassa/írja: restOperityWorklog, restOperityProject, restOperityStaff, restOperitySupport; ez dönti el, ki vehet fel órát/ticketet egy projektre), **`project.project_person`** (**KÜLÖN, VERZIÓZOTT tábla, NEM ugyanaz mint a `project_member`** -- `m_id`/`m_active`/CMS-verziózó trigger van rajta, a `project_member`-en nincs. MÉRVE: `project.project_person`-t **NULLA helyen olvassa/írja a jelenlegi PHP-kód** -- ma halott/nem-bekötött tábla, 0 sorral. A törlési sorrendben egymás MELLETT szerepelnek, mert a nevük majdnem azonos és a jövőben könnyen összekeverhetők -- ez a mondat pontosan ezért van itt, nem a bevezetőben.)
 15. **`project.bill_rate`**, **`project.cost_rate`**, **`project.hour_multiplier`** (csak a projekt-kötött sorok -- ld. 1. szakasz nyitott kérdése a globális/projekt-specifikus szétválasztásról)
 16. **`project.project_task_type`** (projekt+feladattípus availability-junction -- a feladattípus MARAD, ez a sor megy)
 17. **`project.project_customer`** (csak EZUTÁN -- minden rá mutató sor már törölve)
@@ -127,6 +127,39 @@ elakadunk).
 
 **A `billing.subscription*` lánc VÁLTOZATLAN marad a fenti 19 lépés egyikében sem** -- ez a
 0. szakasz mérésének a következménye, nem feltételezés.
+
+### 2.1 Ellenőrző lekérdezés MINDEN lépés UTÁN (marveen kikötése, 2026-08-25 22:2x)
+
+A 19 lépés SORRENDJE önmagában nem elég -- a `NO ACTION` FK-k ugyan hangosan megállítanak egy
+ROSSZ sorrendű törlést, de nem mondják meg, hogy egy JÓ sorrendű lépés ténylegesen célba ért-e
+(pl. egy elgépelt `WHERE`, egy nem commitolt tranzakció, vagy egy megszakadt futás). Ezért minden
+lépés UTÁN, mielőtt a következőre lépnénk, futtatni kell a hozzá tartozó ellenőrzést -- ha egy
+lépés eredménye nem egyezik a várttal, MEGÁLLNI, nem továbblépni.
+
+| # | Tábla | Ellenőrzés a lépés UTÁN | Elvárt eredmény |
+|---|---|---|---|
+| 1 | `support.ticket_message_attachment` | `SELECT count(*) FROM support.ticket_message_attachment;` | 0 (a `sys__files` sorokat/fájlokat NEM itt kezeljük, ld. 3. szakasz -- ez csak a hivatkozó sor) |
+| 2 | `support.ticket_message` | `SELECT count(*) FROM support.ticket_message;` (ha önállóan futtattuk, nem a 12. lépés CASCADE-jával) | 0 |
+| 3 | `billing.settlement_allocation` | `SELECT count(*) FROM billing.settlement_allocation;` | 0 |
+| 4 | `billing.billing_item` | `SELECT count(*) FROM billing.billing_item;` | 0 |
+| 5 | `billing.monthly_hour_override` | `SELECT count(*) FROM billing.monthly_hour_override;` | 0 |
+| 6 | `billing.invoice` | `SELECT count(*) FROM billing.invoice WHERE id_m_project_project_customer IS NOT NULL;` (a teljesítés-alapú ág) | 0 -- **az előfizetés-alapú sorok (`id_subscription_period IS NOT NULL`) MARADNAK, addig amíg Roland máshogy nem dönt (ld. 5. szakasz, 1. nyitott kérdés); ezt a lekérdezést IS futtasd, és annak NEM szabad csökkennie ezen a lépésen** |
+| 7 | `billing.performance_certificate` | `SELECT count(*) FROM billing.performance_certificate;` ÉS `SELECT count(*) FROM billing.subscription_period WHERE id_performance_certificate IS NOT NULL;` | mindkettő 0 -- a második azt igazolja, hogy egyetlen MEGTARTOTT előfizetés-időszak sem maradt árva hivatkozással a törölt igazolásokra (0. szakasz elméleti kockázata) |
+| 8 | `billing.settlement` | `SELECT count(*) FROM billing.settlement;` | 0 |
+| 9 | `billing.worklog_manual_split` | `SELECT count(*) FROM billing.worklog_manual_split;` | 0 |
+| 10 | `billing.supplier_settlement` | `SELECT count(*) FROM billing.supplier_settlement;` | 0 |
+| 11 | `project.worklog` | `SELECT count(*) FROM project.worklog;` | 0 |
+| 12 | `support.ticket` | `SELECT count(*) FROM support.ticket;` ÉS `SELECT count(*) FROM support.ticket_message;` ÉS `SELECT count(*) FROM support.ticket_message_attachment;` | mind 0 -- ha a 2. lépést kihagytad és a CASCADE-ra hagyatkoztál, itt derül ki, hogy tényleg lement-e |
+| 13 | `iam.project_access` | `SELECT count(*) FROM iam.project_access WHERE id_m_project_project = ANY(<törölt project.project.m_id lista>);` | 0 (ma teljes táblás 0 sor van, tehát ez a lépés ma triviálisan teljesül) |
+| 14 | `project.project_member` / `project.project_person` | `SELECT count(*) FROM project.project_member;` ÉS `SELECT count(*) FROM project.project_person;` | mindkettő 0 |
+| 15 | `project.bill_rate` / `cost_rate` / `hour_multiplier` | `SELECT count(*) FROM project.bill_rate WHERE id_m_project_project IS NOT NULL OR id_m_project_project_customer IS NOT NULL;` (hasonlóan a `cost_rate`-re) ÉS `SELECT count(*) FROM project.hour_multiplier;` | a projekt-kötött sorok 0-ra esnek, a globális/munkatárs-alapú sorok VÁLTOZATLANOK maradnak (ld. 5. szakasz, 2. nyitott kérdés) -- `hour_multiplier` teljesen 0, mert ott minden sor kötelezően projekt-kötött |
+| 16 | `project.project_task_type` | `SELECT count(*) FROM project.project_task_type;` | 0 |
+| 17 | `project.project_customer` | `SELECT count(*) FROM project.project_customer;` ÉS egy `LEFT JOIN`-os árva-kereső az ÖSSZES, project_customer-re mutató táblára (a fenti 1--16. lépés táblái) | 0, és az árva-kereső üres eredményt ad |
+| 18 | `project.project` | `SELECT count(*) FROM project.project;` | 0 |
+| 19 | `iam.password_reset_mail_outbox` | `SELECT count(*) FROM iam.password_reset_mail_outbox;` | 0 |
+
+**Ha bármelyik sor nem a várt eredményt adja: MEGÁLLNI azon a lépésen, nem folytatni a
+sorrendben.** Egy elakadt lépés után enélkül nem lehetne tudni, meddig jutott a végrehajtás.
 
 ---
 
@@ -146,7 +179,7 @@ CASCADE-el semmire, tehát:
 - **4 db `ticket_message_attachment` sor, 3 db EGYEDI `sys__files` sor mögötte** (mérve: `count(DISTINCT id_sys__files)` = 3, tehát legalább egy fájl duplikáltan hivatkozott vagy checksum-dedupolt).
 - A `sys__files` sorok törlése KÜLÖN lépés (nincs a fenti 19 pontban, mert ez Roland négy pontja közül nem esett bele explicit-en -- **BIZONYTALAN, jelzem**).
 - **A LEMEZEN LÉVŐ FÁJL a `sys__files` sor törlése UTÁN is a helyén marad**, hacsak nem futtatunk egy KÜLÖN, fájlrendszer-szintű törlést is a fenti útvonalakon. Ez NEM SQL-lel oldható meg, PHP/shell szkript kell hozzá, ami a törölt `sys__files.id`-khez tartozó tényleges elérési utat felépíti (`getFolderPath()` logikája szerint) és `unlink()`-eli.
-- **JAVASLAT (nem döntés): a `sys__files` sorokat és a hozzájuk tartozó fájlokat EGY KÜLÖN, later lépésben kezeljük**, miután a fenti 19 lépés lezajlott és a `ticket_message_attachment`-ből már nincs mire hivatkozni -- így a "melyik `sys__files` sor árva most" kérdés egyetlen tiszta lekérdezéssel (`LEFT JOIN` az összes hivatkozó táblával) megválaszolható VÉGREHAJTÁS UTÁN, nem előtte kell kitalálni.
+- **DÖNTÉS (marveen, 2026-08-25 22:2x): a `sys__files` sorokat és a hozzájuk tartozó fájlokat KÜLÖN, VÉGREHAJTÁS UTÁNI lépésben kezeljük.** Indok: a fenti 19 lépés DB-tranzakcióban gondolkodik (egy lépés vagy teljesen lefut, vagy `ROLLBACK`-kal visszavonható) -- a fájlrendszer NEM ilyen. Egy fél-sikeres fájltörlés (néhány `unlink()` lefut, a többi nem, pl. jogosultsági hiba vagy megszakítás miatt) nem görgethető vissza a DB-vel EGYÜTT egyetlen tranzakcióban -- a DB-oldal és a fájlrendszer-oldal két KÜLÖN, egymástól függetlenül igazolható lépés kell legyen, külön ellenőrzéssel mindkettőn.
 
 ---
 

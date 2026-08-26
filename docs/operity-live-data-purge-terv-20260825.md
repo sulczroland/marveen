@@ -200,6 +200,48 @@ Ez a próba-visszatöltés NEM ennek a tervnek a felelőssége végrehajtani -- 
 
 ---
 
+### 4.1 A próba-visszatöltés MEGTÖRTÉNT -- és egy DÖNTÉST igénylő leletet hozott (tars, 2026-08-26 05:0x)
+
+**Harness:** `modules/_system/tests/verify_backup_restore.sh` (main, `5080d71d`) -- megismételhető,
+nem egyszeri terminál-futás, mert a válasz LEJÁR: egy ma megfelelő mentés holnap már elavult.
+
+**Mért mentés:** `~/Sites/_marveen/operity-backup-elott-modelb-20260825-1010.sql`
+(1 047 385 bájt, készült **2026-08-25 10:09**).
+
+**A VISSZATÖLTÉS MŰKÖDIK. 25 PASS / 0 FAIL.** Amit ez konkrétan jelent:
+- a visszatöltés nulla SQL-hibával lefutott egy külön, üres adatbázisba,
+- a sorszámok **mind a 17 megmért táblán egyeznek** a fenti 1. szakasz méréseivel (tehát ez a
+  mentés tényleg azt az adatot hordozza, amire a terv hálóként számít -- nem egy másik,
+  üresebb pillanatot ugyanabból a DB-ből),
+- nem-üres tartalom-kontroll három táblán (a sorszám egyezhetne üres sorokkal is),
+- és az **alkalmazás be tud jelentkezni** a visszatöltött adatbázisba, plusz egy REST
+  `company-list` 200-at ad rajta nem-üres eredménnyel. Nem csak "a psql kapcsolódik".
+
+**DE -- ÉS EZ ROLAND DÖNTÉSE, NEM AZ ENYÉM -- A MENTÉS NEM A MAI ÁLLAPOT HÁLÓJA:**
+
+| | mentés (08-25 10:09) | éles most (08-26 05:0x) |
+|---|---|---|
+| lefutott migrációk | 170 | **180** |
+| `iam.password_reset_mail_outbox` tábla | **nem létezik** | létezik (a tervben szerepel!) |
+| `project.project` sorok (minden verzió) | 1 | **30** |
+| `sys__langpack` sorok | 2002 | 2092 |
+
+Vagyis ha az éles takarítás elromlana és EZT a mentést töltenénk vissza, nem a takarítás előtti
+állapotot kapnánk vissza, hanem **2026-08-25 reggel 10 óráét**: elveszne 10 migráció (köztük a
+mai al-jegy/task_type séma és a jelszó-reset outbox), és elveszne **Roland saját, azóta felépített
+projekt-fája** (1 -> 30 verziósor). A `password_reset_mail_outbox` esete a legélesebb: a terv
+egyik törlendő tétele egy olyan táblában van, ami ebben a mentésben **nem is létezik**.
+
+**KÖVETKEZMÉNY, egy mondatban:** a visszatöltés mint MECHANIZMUS bizonyítottan működik, de ez a
+KONKRÉT fájl nem alkalmas a ma esedékes takarítás hálójának. **Az éles végrehajtás előtt
+közvetlenül FRISS mentést kell készíteni, és a fenti harnesst arra újra le kell futtatni** --
+ekkor a 4. szakasz szám-táblája nulla különbséget kell mutasson.
+
+A 6. szakasz 1. lépése ezzel **teljesítve van mint eljárás**, de a 3. lépés (GO kérése) addig
+nem jöhet, amíg a friss mentésen is zöld nem lett.
+
+---
+
 ## 5. Nyitott kérdések állapota -- LEZÁRVA (2026-08-25 23:0x frissítés)
 
 **Roland mind a négy kérdésre végleges döntést hozott, a tervben NULLA nyitott pont maradt:**

@@ -163,6 +163,95 @@ lépés eredménye nem egyezik a várttal, MEGÁLLNI, nem továbblépni.
 **Ha bármelyik sor nem a várt eredményt adja: MEGÁLLNI azon a lépésen, nem folytatni a
 sorrendben.** Egy elakadt lépés után enélkül nem lehetne tudni, meddig jutott a végrehajtás.
 
+### 2.2 A PRÓBA-FUTÁS LEFUTOTT, ÉS A FENTI SORREND NEM MŰKÖDIK (tars, 2026-08-26 05:4x)
+
+**Klón forrása: az ÉLES `operity_hu`** (nem a friss mentés). A kettő ma nulla különbséget mutat,
+de a kettőnek külön jelentése van: az élesből klónozott próba a VALÓDI mai állapotot méri, a
+mentésből klónozott azt, amire a háló visszaállítana. A takarítás az élesen fog futni.
+
+Script: `~/Sites/_marveen/operity-purge-rehearsal-20260826.sh` -- **szándékosan NEM a repóban**,
+és nem alakítható éles törlő-scriptté egy kapcsolóval: a cél-DB nevének a próba-mintát kell
+követnie, nem lehet `operity_hu`, és minden törlő-tranzakció ELSŐ utasítása egy
+`RAISE EXCEPTION` guard a `current_database()`-re -- a védelem abban a tranzakcióban ül, amelyik
+törölne, nem a shellben.
+
+**Végeredmény: 36 PASS / 0 FAIL, a 19. lépés kihagyásával** -- de csak KÉT JAVÍTÁS UTÁN.
+
+#### (A) A SORREND HIBÁS -- a 8. lépésen elakad
+
+Az első futás itt állt meg:
+
+```
+ERROR: update or delete on table "settlement" violates foreign key constraint
+       "worklog_id_settlement_fkey" on table "worklog"
+```
+
+**Az FK iránya fordított ahhoz képest, amit a terv feltételez.** A 11. lépés saját indoklása azt
+mondja, "settlement már törölve" -- de `project.worklog.id_settlement -> billing.settlement`
+(`NO ACTION`), tehát amíg egyetlen worklog-sor mutat egy settlementre, az a settlement NEM
+törölhető. Ugyanez áll a `supplier_settlement`-re (`worklog.id_supplier_settlement`).
+
+A `project.worklog`-ra viszont CSAK kettő mutat: `worklog_manual_split` és `settlement_allocation`.
+**A javított sorrend** (mérve, végigfut):
+
+> ... 7) `performance_certificate` → **`worklog_manual_split`** → **`project.worklog`** →
+> **`billing.settlement`** → **`billing.supplier_settlement`** → 12) `billing_group`...
+
+A `NO ACTION` itt végig fail-closed: rossz sorrendben hangosan megáll, nem hagy árvát. Az éles
+futás tehát **nem tett volna kárt, de nem is jutott volna végig.**
+
+#### (B) EGY TÁBLA KIMARADT A LÉPÉSSORRENDBŐL -- és a hiány CSENDES lett volna
+
+`support.api_client`: az **1. szakasz** felsorolja (1 sor, MEGY, Roland végleges döntése), a
+**2. szakasz 20 lépése viszont sehol nem törli.**
+
+És ez nem akadt volna el: a terv lépései a verziózott táblák ADAT-sorait ürítik, a `m.*`
+mester-sorokat nem -- az `api_client` FK-ja viszont a MESTERRE mutat
+(`m.project_project_customer`). Maradt volna egy sor, ami egy már nem létező project_customer-re
+hivatkozik. Pontosan az az eset, amitől a 2. szakasz óv ("CSENDBEN árvákat hagy"), csak éppen a
+saját lépéslistájában.
+
+**Amit ez módszertanilag mond:** a kézzel írt tábla-listás árva-kereső nem talált semmit, mert az
+`api_client` nem volt rajta a kézi listán. A `pg_constraint`-ból SZÁRMAZTATOTT kereső (minden FK,
+ami `m.project_project_customer`-re mutat -- ma 8 oszlop, pozitív kontrollal mérve) találta meg.
+Egy kézi lista pontosan azt a táblát hagyja ki, amelyik hiányzik.
+
+#### (C) A 19. LÉPÉS HATÁSKÖRE ELAVULT -- ROLAND DÖNTÉSE, a próba itt MEGÁLLT
+
+A terv `project.project -> 0`-t ír elő, mert a megírásakor **1** sor volt. Ma az élesen:
+
+| | akkor | most |
+|---|---|---|
+| aktív projekt | 1 | **23** |
+| ebből a terv eredeti célpontja (Healzz2, `m_id=7`) | 1 | 1 |
+| ebből Roland azóta épített projektje | 0 | **22** |
+
+A `-> 0` szó szerinti végrehajtása Roland teljes, éjjel felépített projekt-struktúráját vinné
+(Kocsiguru, Agora Intézet, Prima Medica, XMED, IT Pro Health...).
+
+**És a szűkített változat sem triviális:** a Healzz2 (`m_id=7`) mostanra beépült ebbe a fába --
+**szülője** IT Pro Health (`m_id=87`), **gyerekei** EESZT (`m_id=78`) és Labor (`m_id=79`), mind
+Roland új projektjei. A `parent_project_mid` FK `NO ACTION`, tehát a törlés vagy elakad, vagy
+valaki "megjavítja" cascade-del, és akkor csendben viszi a két gyereket is.
+
+**Két kérdés Rolandnak, és egyiket sem döntöm el:**
+1. A 19. lépés csak a Healzz2-t (`m_id=7`) vigye? Akkor az ellenőrző lekérdezés elvárt értéke NEM
+   0, hanem **22 megmaradt aktív projekt** -- a `0` maga vált veszéllyé.
+2. Mi legyen EESZT-tel és Laborral? Átszülőzés a Healzz2 saját szülője (IT Pro Health, 87) alá,
+   gyökérré tétel, vagy ők is mennek? Ez az ő adata, nem teszt.
+
+#### Ami MÉG kiderült, kisebb súllyal
+
+- **`iam.password_reset_mail_outbox` ma 2 sor, nem 1.** Nem hatáskör-kérdés (mind megy), de a
+  terv száma elavult, és a második sor lehet valódi, nem a teszt-levél.
+- **A `m.*` mester-sorok túlélik a tervet.** Törlés után `m.project_project_customer` 2 sor,
+  `m.project_project` 23 sor marad. A terv erről nem rendelkezik -- nem hiba, de egy későbbi
+  olvasó azt hiheti, a tábla "eltűnt".
+- **Negatív kontroll zöld:** `billing.subscription` (9) és `subscription_period` (0)
+  változatlan, `crm.company` (29 verziósor), `crm.contact` (1), a feladattípus-katalógus és a
+  `staff.person` megmaradt. A 0. szakasz "az előfizetés-lánc független" állítása eddig
+  kód-olvasásból jött; most VÉGREHAJTÁS UTÁN is mérve van.
+
 ---
 
 ## 3. A lemezen lévő fájlok -- a DB-sor törlése NEM viszi a fájlt

@@ -1,6 +1,12 @@
 # Operity -- éles adat-takarítás terve (op-live-data-purge-plan-20260825)
 
-**Státusz: TERV, nem végrehajtás.** Ezen a dokumentumon kívül semmi nem futott éles adaton --
+**STÁTUSZ: VÉGREHAJTVA az élesen, 2026-08-26 05:4x (tars). 52 PASS / 0 FAIL, exit 0.**
+Roland GO-ja marveenen át: *"csinaljatok mentest s mehet a takaritas"*. A kötelező sorrend
+lefutott: friss mentés (`/Users/rolandsulcz/Sites/_marveen/operity-elott-purge-20260826-0538-8310.sql`) -> a kapu arra a fájlra
+(27 PASS / 0 FAIL, **exit 0**) -> a takarítás a javított sorrenddel -> független visszamérés.
+Részletek a 7. szakaszban. Az alábbi terv-szöveg innentől TÖRTÉNET, nem teendő.
+
+**Eredeti státusz-sor:**  Ezen a dokumentumon kívül semmi nem futott éles adaton --
 minden alábbi állítás `operity_hu`-n mért `SELECT`/`\d`/FK-katalógus lekérdezésekből származik.
 Roland elé megy jóváhagyásra; végrehajtás csak azután, külön lépésben.
 
@@ -440,3 +446,40 @@ közvetlenül a végrehajtás előtt újra le kell futtatni.
    minden lépés után.
 3. **CSAK ha mind a (1), mind a (2) tiszta**, kérünk Rolandtól GO-t az éles végrehajtásra --
    ez egy KÜLÖN, kifejezett jóváhagyás, nem ennek a tervnek a jóváhagyásából következik automatikusan.
+
+
+---
+
+## 7. VÉGREHAJTVA -- mi ment, mi maradt (tars, 2026-08-26)
+
+**Mentés:** `/Users/rolandsulcz/Sites/_marveen/operity-elott-purge-20260826-0538-8310.sql`
+(1 091 254 bájt, 237 COPY-blokk, `pg_dump rc=0`). Időbélyeg és cél a névben, nem írt felül semmit.
+A kapu **exit 0**-t adott rá, tehát a háló nem feltételezés: visszatölthető, séma-kora nulla, és az
+alkalmazás be tud lépni a visszatöltött adatbázisba.
+
+**Induló-állapot kapu (a végrehajtó script saját előfeltétele):** mind a 12 kiinduló sorszám
+egyezett azzal, amin a próba futott. Ha bármelyik elmozdult volna, a script **nem törölt volna
+semmit** -- a próba akkor egy másik halmazon bizonyított volna.
+
+**A két próba-lelet elsült a helyén:** a `project.worklog` a két settlement-tábla **előtt** ment
+(a terv eredeti sorrendje itt akadt volna el), és a `support.api_client` is lement (a húsz
+lépésből kimaradt). A 19. lépés nem törölt, hanem ellenőrzött.
+
+### MI MENT
+`worklog` 0 · `ticket` 0 (+ message, attachment) · `invoice` 0 · `settlement` 0 ·
+`settlement_allocation` 0 · `performance_certificate` 0 · `billing_group(_member)` 0 ·
+`project_customer` 0 · `project_member` 0 · `project_task_type` 0 · `bill_rate` 0 ·
+`hour_multiplier` 0 · `api_client` 0 · `password_reset_mail_outbox` 0 ·
+`cost_rate` a Healzz2-höz kötött 2 override.
+
+### MI MARADT -- ezt fogja Roland megnyitni
+**23 aktív projekt** (Kocsiguru, Agora Intézet, Prima Medica, XMED, IT Pro Health, az ERP-fa, és a
+**Healzz2** a két alprojektjével: EESZT, Labor) · **9 előfizetés** · **29 `crm.company`** sor ·
+`crm.contact` · **11 aktív `staff.person`** · **7 feladattípus** · **6 személy-alapú `cost_rate`**.
+
+A Healzz2 megmaradt, csak az ügyfél-hozzárendelése szűnt meg -- pontosan Roland kérése.
+
+### Alkalmazás-szintű visszamérés az ÉLES `:8890`-en, a törlés UTÁN
+`login OK` · `project-list` 200 / 23 sor · `company-list` 200 / 12 sor · `person-list` 200 / 10 sor ·
+`ticket-list` **200 / 0 sor** -- üres listaként jön vissza, nem hibaként. Nem csak a számok
+stimmelnek: az alkalmazás működik a kitakarított adaton.

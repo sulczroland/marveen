@@ -99,6 +99,14 @@ Jelmagyarázat: ✅ MARAD -- ✂️ MEGY -- ❓ BIZONYTALAN (Roland döntse el, 
 
 ## 2. Törlési sorrend (FK-lánc szerint, gyermektől szülő felé)
 
+> **⚠ EZ A LISTA ÖNMAGÁBAN MÁR NEM VÉGREHAJTHATÓ -- OLVASD EL ELŐBB A 2.2 SZAKASZT.**
+> A 2026-08-26-i próba-futás mérte: (A) a sorrend a 8. lépésen FK-hibával elakad, a `worklog`-nak
+> a két settlement-tábla ELÉ kell kerülnie; (B) a `support.api_client` kimaradt a lépésekből,
+> pedig az 1. szakasz szerint megy; (C) a 19. lépés `-> 0` elvárása mára Roland 22 saját
+> projektjét is vinné, és Roland döntésére vár. A lenti számozás megmarad, mert több helyről
+> hivatkozunk rá -- de a 2.2 szakasz javításai nélkül végrehajtva ez a lista vagy megáll félúton,
+> vagy csendben árvát hagy.
+
 A `pg_constraint` katalógusból mért teljes FK-gráf alapján -- **rossz sorrendben a törlés vagy
 elakad (FK-violation, hangos, biztonságos), vagy CSENDBEN árvákat hagy, ha valamelyik oszlop
 NULL-özható és nincs `ON DELETE` szabály** (a mért FK-k túlnyomó többsége `NO ACTION`, tehát alapból

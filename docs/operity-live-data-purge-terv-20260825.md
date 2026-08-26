@@ -240,6 +240,16 @@ ekkor a 4. szakasz szám-táblája nulla különbséget kell mutasson.
 A 6. szakasz 1. lépése ezzel **teljesítve van mint eljárás**, de a 3. lépés (GO kérése) addig
 nem jöhet, amíg a friss mentésen is zöld nem lett.
 
+**A harness azóta KAPU, nem jelentés (`3b50bc5f`).** Az első futás 25 PASS / 0 FAIL-t írt ki
+ugyanarra a mentésre, amit ugyanaz a futás nyilvánított alkalmatlannak -- a két állítás egymás
+mellett állt, és a zöld fejléc volt a hangosabb. Most a séma-kor **assert**, alapból fail-closed:
+a fenti mentésen `25 PASS / 2 FAIL`, exit 1. Szándékosan régi mentés vizsgálatához
+`RP_ALLOW_STALE=1` (ekkor a különbség jelentve van, a futás **exit 3** -- soha nem 0, hogy egy
+elnéző futás ne olvasódhasson előfeltétel-igazolásnak).
+
+**Vagyis a végrehajtás előtti ellenőrzés egyetlen parancs, és nem lehet félreolvasni:**
+`bash modules/_system/tests/verify_backup_restore.sh <friss-mentes.sql>` -- exit 0 nélkül nincs GO-kérés.
+
 ---
 
 ## 5. Nyitott kérdések állapota -- LEZÁRVA (2026-08-25 23:0x frissítés)

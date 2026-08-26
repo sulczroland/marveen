@@ -252,6 +252,38 @@ elnéző futás ne olvasódhasson előfeltétel-igazolásnak).
 
 ---
 
+### 4.2 A FRISS MENTÉS ÁTMENT A KAPUN (tars, 2026-08-26 05:1x) -- a 6/1. lépés LEZÁRVA
+
+Roland `~/Sites/o.sql.gz` (179 722 bájt, készült **2026-08-26 05:01**), kicsomagolva a
+scratchpadbe, a próba után törölve.
+
+**`27 PASS / 0 FAIL`, és a KILÉPÉSI KÓD `0`** -- külön megmérve, nem a fejlécből következtetve,
+mert a kapu maga a kilépési kód: 0 = előfeltétel igazolva, 1 = megmérve és nem állja meg,
+3 = engedménnyel futott.
+
+A séma-kor most **nulla különbség**, szemben a 4.1-ben mért állapottal:
+
+| | előző mentés (08-25 10:09) | **friss (08-26 05:01)** | éles most |
+|---|---|---|---|
+| lefutott migrációk | 170 | **180** | 180 |
+| `iam.password_reset_mail_outbox` | nem létezik | **létezik** | létezik |
+| `project.project` (összes verzió) | 1 | **30** | 30 |
+| `sys__langpack` | 2002 | **2092** | 2092 |
+
+Mind a 17 tábla sorszáma egyezik, a nem-üres tartalom-kontroll három táblán zöld, és az
+alkalmazás **be tud jelentkezni** a visszatöltött adatbázisba (plusz REST `company-list` 200,
+nem-üres eredménnyel).
+
+**Ezzel a 6. szakasz 1. lépése LEZÁRVA.** Következik a 2. lépés: a 20 lépés végigfuttatása a
+KLÓNON, a 2.1 szakasz ellenőrző lekérdezéseivel minden lépés után. A 3. lépés (GO kérése
+Rolandtól) továbbra is **külön, kifejezett jóváhagyás**, és csak a (2) tiszta lezárása után jöhet.
+
+**FIGYELEM a mentés érvényességére:** ez a zöld erre a fájlra és a mérés PILLANATÁRA szól. Ha
+Roland az éles végrehajtásig még dolgozik a rendszerben, a mentés újra elavul -- a kaput
+közvetlenül a végrehajtás előtt újra le kell futtatni.
+
+---
+
 ## 5. Nyitott kérdések állapota -- LEZÁRVA (2026-08-25 23:0x frissítés)
 
 **Roland mind a négy kérdésre végleges döntést hozott, a tervben NULLA nyitott pont maradt:**

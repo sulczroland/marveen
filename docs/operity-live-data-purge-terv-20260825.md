@@ -103,7 +103,7 @@ Jelmagyarázat: ✅ MARAD -- ✂️ MEGY -- ❓ BIZONYTALAN (Roland döntse el, 
 > A 2026-08-26-i próba-futás mérte: (A) a sorrend a 8. lépésen FK-hibával elakad, a `worklog`-nak
 > a két settlement-tábla ELÉ kell kerülnie; (B) a `support.api_client` kimaradt a lépésekből,
 > pedig az 1. szakasz szerint megy; (C) a 19. lépés `-> 0` elvárása mára Roland 22 saját
-> projektjét is vinné, és Roland döntésére vár. A lenti számozás megmarad, mert több helyről
+> projektjét is vinné -- **ezt Roland 2026-08-26-án eldöntötte: a 19. lépés kiesik, ld. ott**. A lenti számozás megmarad, mert több helyről
 > hivatkozunk rá -- de a 2.2 szakasz javításai nélkül végrehajtva ez a lista vagy megáll félúton,
 > vagy csendben árvát hagy.
 
@@ -131,7 +131,19 @@ elakadunk).
 16. **`project.bill_rate`** (mindkét sor MEGY -- ld. 1. szakasz, MÉRVE sor-szinten), **`project.cost_rate`** (6 sor MARAD, 2 sor MEGY -- ld. 1. szakasz, MÉRVE sor-szinten), **`project.hour_multiplier`** (minden sor MEGY, 0 sor ma)
 17. **`project.project_task_type`** (projekt+feladattípus availability-junction -- a feladattípus MARAD, ez a sor megy)
 18. **`project.project_customer`** (csak EZUTÁN -- minden rá mutató sor már törölve)
-19. **`project.project`** (csak EZUTÁN -- a `parent_project_mid` önhivatkozás miatt egy mélyebb fát BELÜLRŐL KIFELÉ kell törölni, ha valaha lesz alprojekt-adat; ma 1 sor, nincs fa)
+19. ~~**`project.project`**~~ -- **EZ A LÉPÉS KIESETT, ÉS SZÁNDÉKOSAN ITT HAGYOM A HELYÉT.**
+    **Roland döntése, 2026-08-26:** *"projektek ne törlődjön igazad van"* és *"healzz2 maradjon
+    mert az kell, csak a céghez rendelések nem kellenek nála"*. A `project.project` táblához
+    **egyáltalán nem nyúlunk**: mind a 23 aktív projekt marad, a Healzz2 (`m_id=7`) is.
+    **MIÉRT NEM EGYSZERŰEN TÖRÖLTEM KI A SORT:** a terv akkor íródott, amikor `project.project`
+    **1** sort tartalmazott, és a `-> 0` ártalmatlannak látszott. Mire végrehajtásra került
+    volna, Roland **22 további projektet** épített (Kocsiguru, Agora Intézet, Prima Medica,
+    XMED, IT Pro Health...), és ugyanaz a `-> 0` már az egészet vitte volna. Egy indoklás nélkül
+    hiányzó lépés holnap úgy néz ki, mintha kimaradt volna -- pontosan az a hibaosztály, amit a
+    2.2 (B) lelet talált a `support.api_client`-nél.
+    **A Healzz2-fa kérdése (EESZT/Labor átszülőzése) ezzel TÁRGYTALAN** -- a fa érintetlen marad.
+    Amit Roland kért, azt a **18. lépés** (`project.project_customer`) intézi: a projekt megmarad,
+    csak az ügyfél-hozzárendelése szűnik meg.
 20. **`iam.password_reset_mail_outbox`** (független az összes fentitől, bármikor mehet)
 
 **A `billing.subscription*` lánc VÁLTOZATLAN marad a fenti 20 lépés egyikében sem** -- ez a
@@ -165,7 +177,7 @@ lépés eredménye nem egyezik a várttal, MEGÁLLNI, nem továbblépni.
 | 16 | `project.bill_rate` / `cost_rate` / `hour_multiplier` | `SELECT count(*) FROM project.bill_rate;` ÉS `SELECT count(*) FROM project.cost_rate WHERE id_m_project_project = 7;` (csak a "Healz2"-höz kötött override-ok) ÉS `SELECT count(*) FROM project.hour_multiplier;` | `bill_rate` 0 (mindkét sor megy), a `cost_rate`-es szűkített lekérdezés 0 (a 2 Healz2-override elment), **DE a teljes `SELECT count(*) FROM project.cost_rate;` eredménye 6 marad -- ha ez 0-ra esik, TÚL SOK sort töröltünk, MEGÁLLNI**, `hour_multiplier` 0 |
 | 17 | `project.project_task_type` | `SELECT count(*) FROM project.project_task_type;` | 0 |
 | 18 | `project.project_customer` | `SELECT count(*) FROM project.project_customer;` ÉS egy `LEFT JOIN`-os árva-kereső az ÖSSZES, project_customer-re mutató táblára (a fenti 1--17. lépés táblái) | 0, és az árva-kereső üres eredményt ad |
-| 19 | `project.project` | `SELECT count(*) FROM project.project;` | 0 |
+| 19 | `project.project` -- **NEM TÖRLÜNK, csak ELLENŐRZÜNK** | `SELECT count(*) FROM project.project WHERE m_active;` | **23 -- VÁLTOZATLAN.** Itt a `0` nem cél, hanem RIASZTÁS: ha ez a szám csökken, valami olyat törölt, amit Roland kifejezetten megtartani kért. A saját 2.2 (C) figyelmeztetésem alkalmazása: a `0` maga vált veszéllyé, ezért nem-nulla a várt érték, és azt is ellenőrizni kell |
 | 20 | `iam.password_reset_mail_outbox` | `SELECT count(*) FROM iam.password_reset_mail_outbox;` | 0 |
 
 **Ha bármelyik sor nem a várt eredményt adja: MEGÁLLNI azon a lépésen, nem folytatni a
@@ -247,6 +259,19 @@ valaki "megjavítja" cascade-del, és akkor csendben viszi a két gyereket is.
    0, hanem **22 megmaradt aktív projekt** -- a `0` maga vált veszéllyé.
 2. Mi legyen EESZT-tel és Laborral? Átszülőzés a Healzz2 saját szülője (IT Pro Health, 87) alá,
    gyökérré tétel, vagy ők is mennek? Ez az ő adata, nem teszt.
+
+#### A TELJES PRÓBA LEFUTOTT -- 40 PASS / 0 FAIL, MIND A 20 LÉPÉS (tars, 2026-08-26 06:1x)
+
+Roland 19. lépésre vonatkozó döntése után a próba újra végigfutott, **mind a húsz lépéssel**
+(19 törlő + a 19. helyén álló ellenőrzés), `exit 0`. Ami a 19. lépés helyén mérve lett:
+
+- `project.project` **változatlan, 23 aktív** -- itt a `0` már riasztás lenne, nem cél,
+- a **Healzz2 (`m_id=7`) megmaradt**, ahogy Roland kifejezetten kérte,
+- a **gyerekei is megmaradtak** (EESZT, Labor) -- az átszülőzés kérdése tárgytalan,
+- és amit Roland kért: **a Healzz2-höz már nincs ügyfél-hozzárendelés** (`project_customer` = 0).
+
+Az utolsó pont a lényeg: a projekt megmaradt, csak a céghez rendelése szűnt meg. Ezt külön
+állítom, mert a "nem nyúltunk hozzá" is állítás, és mérés nélkül csak remény.
 
 #### Ami MÉG kiderült, kisebb súllyal
 

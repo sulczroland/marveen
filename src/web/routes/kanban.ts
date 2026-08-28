@@ -14,7 +14,7 @@ import {
   getHeartbeatKanbanSummary,
 } from '../../db.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
-import { checkKanbanPatchFields, KANBAN_PATCH_WRITABLE_FIELDS } from '../kanban-patch-fields.js'
+import { checkKanbanPatchFields, KANBAN_PATCH_WRITABLE_FIELDS, checkLabelPutFields, LABEL_PUT_WRITABLE_FIELDS } from '../kanban-patch-fields.js'
 import { OWNER_NAME, BOT_NAME, MAIN_AGENT_ID, STORE_DIR, WEB_HOST, WEB_PORT, KANBAN_LABEL_COLORS } from '../../config.js'
 import { listAgentNames, readAgentDisplayName } from '../agent-config.js'
 import { isAgentRunning } from '../agent-process.js'
@@ -177,14 +177,42 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
   if (labelMatch && method === 'PUT') {
     const id = decodeURIComponent(labelMatch[1])
     const body = await readBody(req)
-    const { name, color } = JSON.parse(body.toString()) as { name?: string; color?: string }
+    const data = JSON.parse(body.toString()) as Record<string, unknown>
+
+    // A misspelled key used to produce an empty `fields`, and the caller still got ok:true for
+    // a write that changed nothing -- the same lie the card route told, one layer up (the
+    // destructuring below drops it before db.ts ever sees it). See kanban-patch-fields.ts.
+    const fieldCheck = checkLabelPutFields(data)
+    if (!fieldCheck.ok) {
+      json(res, {
+        error: fieldCheck.message,
+        unknown_fields: fieldCheck.rejected,
+        allowed_fields: LABEL_PUT_WRITABLE_FIELDS,
+      }, 400)
+      return true
+    }
+
+    const { name, color } = data as { name?: string; color?: string }
     const fields: { name?: string; color?: string } = {}
     if (name !== undefined) {
-      if (!name.trim()) { json(res, { error: 'Címke neve kötelező' }, 400); return true }
+      if (typeof name !== 'string' || !name.trim()) { json(res, { error: 'Címke neve kötelező' }, 400); return true }
       fields.name = name.trim()
     }
     if (color !== undefined) {
-      fields.color = KANBAN_LABEL_COLORS.includes(color) ? color : KANBAN_LABEL_COLORS[0]
+      // Refuse an unknown colour instead of silently substituting the first palette entry.
+      // The old line answered ok:true after quietly giving you a DIFFERENT colour than the one
+      // you asked for -- a silent substitution on a value is the same class of lie as a silent
+      // drop on a key. The dashboard UI never calls this endpoint (it only GETs and POSTs
+      // labels, measured 2026-08-28), so the strictness costs no working screen; the callers
+      // are agents and scripts, which is exactly who benefits from being told.
+      if (!KANBAN_LABEL_COLORS.includes(color as string)) {
+        json(res, {
+          error: `Ismeretlen szín: ${String(color)}. Választható: ${KANBAN_LABEL_COLORS.join(', ')}`,
+          allowed_colors: KANBAN_LABEL_COLORS,
+        }, 400)
+        return true
+      }
+      fields.color = color as string
     }
     if (updateLabel(id, fields)) { json(res, { ok: true }); return true }
     json(res, { error: 'Címke nem található' }, 404)

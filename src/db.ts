@@ -1972,7 +1972,12 @@ export function updateLabel(id: string, fields: Partial<Pick<Label, 'name' | 'co
   const label = getLabel(id)
   if (!label) return false
   const f = { ...label, ...fields }
-  return db.prepare('UPDATE labels SET name=?, color=? WHERE id=?').run(f.name, f.color, id).changes > 0
+  db.prepare('UPDATE labels SET name=?, color=? WHERE id=?').run(f.name, f.color, id)
+  // Not `.changes > 0`: sqlite counts a row as changed even when the UPDATE writes the values
+  // it already held, so this boolean only ever meant "the label exists" -- which getLabel()
+  // above already established. Same correction as updateKanbanCard(). Which fields a caller
+  // may write is decided in web/kanban-patch-fields.ts, at the HTTP layer that enforces it.
+  return true
 }
 
 export function deleteLabel(id: string): boolean {

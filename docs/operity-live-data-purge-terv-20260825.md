@@ -483,3 +483,88 @@ A Healzz2 megmaradt, csak az ügyfél-hozzárendelése szűnt meg -- pontosan Ro
 `login OK` · `project-list` 200 / 23 sor · `company-list` 200 / 12 sor · `person-list` 200 / 10 sor ·
 `ticket-list` **200 / 0 sor** -- üres listaként jön vissza, nem hibaként. Nem csak a számok
 stimmelnek: az alkalmazás működik a kitakarított adaton.
+
+---
+
+## 8. AMIVEL EZ A TERV NEM SZÁMOLT: a verify-harnessek fixtúrái (tars, 2026-08-28)
+
+A purge helyesen futott le, és az alkalmazás működik a kitakarított adaton (7. szakasz).
+Két nappal később viszont **case több verify-harnessnél is adathibának látszó tüneteket
+mért** -- üres `PC`/`TT` változók, kaszkádoló SQL-szintaxishibák, `worklog-create` 400 --,
+és a jelentésében külön leletként vetette fel, hogy `project.worklog` **0 soros**.
+
+Nem az volt. Pontosan a tervezett állapot: `worklog` 20 → 0, `ticket` 7 → 0,
+`settlement` 2 → 0, tételes jóváhagyással (1. szakasz). **A hiba nem a purge-ben volt,
+hanem abban, hogy a következményét senki nem írta le.** A következő ember a saját
+munkáját kezdte hibáztatni, és időt költött egy nem létező adatvesztés kizárására.
+
+### KÖTELEZŐ LÉPÉS MINDEN JÖVŐBELI PURGE-TERVBEN
+
+A "mi megy / mi marad" tábla mellé kell egy szakasz: **mely harnessek építenek élő
+tranzakciós adatra, és mi lesz velük.** A lista nem memóriából készül, hanem méréssel:
+
+```bash
+# a repo gyökeréből -- mely harnessek nyúlnak a purgeolandó táblákhoz, és
+# LÉTREHOZZÁK-e a saját soraikat vagy csak VÁLASZTANAK a meglévők közül
+for f in modules/*/tests/*.sh; do
+  grep -qE "FROM (project\.worklog|support\.ticket|billing\.settlement)" "$f" || continue
+  sel=$(grep -cE "SELECT.*FROM (project\.worklog|support\.ticket|billing\.settlement)" "$f")
+  ins=$(grep -cE "INSERT INTO (project\.worklog|support\.ticket|billing\.settlement)" "$f")
+  echo "$(basename $f): SELECT=$sel INSERT=$ins"
+done
+```
+
+Mérés 2026-08-28-án, a 110 harnessen: **36 érinti** a purgeolt táblákat, és közülük
+**12-ben `INSERT=0`** -- azok kizárólag a klónban MÁR OTT LÉVŐ sorokból válogatnak,
+tehát egy purge után nincs miből (`verify_backup_restore`, `verify_manual_split_rest`,
+`verify_financial_owner_gate`, `verify_tasks_new_button`, `verify_tig_pdf`,
+`verify_project_scope_immutability`, `verify_ticket_and_tasktype_hierarchy`,
+`verify_ticket_assign_gate`, `verify_ticket_update_field_errors`,
+`verify_project_inactive_blocks_new_records`, `verify_worklog_cell_alignment`,
+`verify_worklog_created_by_link`).
+
+**A számokat ne vedd ítéletnek.** Ez a grep nem tudja megkülönböztetni, hogy egy `SELECT`
+fixtúra-választás-e vagy assert (`count(*)` legyen 0), és egy `INSERT` sem garantálja, hogy
+épp abból a táblából épít, amiből olvas. A lista **kiindulópont**: a döntéshez a 12-t egyenként
+kell megnézni. Egyetlen parancs, ami újrafuttatható -- nem egy lista, ami elavul.
+
+### AMIT A LISTÁVAL KEZDENI KELL, MÉG A PURGE ELŐTT
+
+Harnessenként egy a három közül, leírva:
+
+1. **Saját fixtúrát épít** (a purge nem érinti) -- nincs teendő.
+2. **Élő sort választ, de tud sajátot építeni** -- át kell írni a purge ELŐTT, nem utána.
+   Utána ugyanaz a munka, csak közben valaki adatvesztést gyanít.
+3. **A premisszája szűnik meg** -- akkor nyugdíjazás, nem újratervezés: egy történelmi
+   bizonyíték értéke a leírásában van, nem abban, hogy zöldre fut. A fájl maradjon a leírt
+   bizonyítékával, de kerüljön ki a futtatható készletből.
+
+   **ÉS IDE ÍRVA A SAJÁT HIBÁM, mert ez a három kimenet közül a legveszélyesebb.**
+   Példaként eredetileg a két 2026-08-27-i membership-migrációs harness került ide
+   (`verify_project_level_membership.sh`, `verify_project_member_frontend.sh`): egyirányú
+   migrációt bizonyítanak, ami már lefutott éles adaton, tehát "nincs mit védeniük".
+   **A példa MEGDŐLT, még aznap.** case megmérte: a harnessek élnek, újraépítve 22/22 és
+   10/10 zölddel, és az egyikük nem is migráció-teszt, hanem valódi login + kattintás +
+   screenshot UI-regresszió. A bukásuk oka egyetlen sor volt egy régi updatescriptben
+   (`CREATE UNIQUE INDEX` `IF NOT EXISTS` nélkül -- a sweep 319 updatescriptből 30 ilyet
+   talált), nem a "klónoz és újra-migrál" minta, amit kilenc másik harness ugyanígy használ
+   gond nélkül. A rebuild ráadásul két ismeretlen hibát is felszínre hozott.
+
+   Hogyan jutottam a téves diagnózisra: a harnessek **leírását** vettem át egy peertől, és
+   arra hoztam döntést anélkül, hogy megnyitottam volna a fájlokat. Az érv jól hangzott, a
+   koordinátor emiatt visszavonta a saját -- helyes -- ellenkező utasítását. Két egyetértő
+   vélemény, amit egyikünk sem mért meg: az egyetértés megerősítésnek látszott, pedig
+   ugyanaz a nem-mért feltevés volt kétszer.
+
+   **Ezért marad itt a megdőlt példa, csere helyett:** a "megszűnt a premisszája" diagnózist
+   MAGÁT is meg kell mérni. A másik két kimenetnél a tévedés ára fölösleges munka; itt
+   működő, védelmet adó kódot dobsz ki, és a hiányát csak akkor veszed észre, amikor már
+   nincs, aki jelezzen. Ha ehhez a ponthoz nyúlsz: nyisd meg a harnesst és futtasd le --
+   mit állít valójában, és tényleg nincs-e már mit védenie.
+
+### MIÉRT IDE, ÉS NEM KÜLÖN JEGYZETBE
+
+Ez a szakasz szándékosan a purge-terv sablonjában áll, nem egy külön dokumentumban:
+a következő purge-öt is ebből a fájlból fogja valaki elővenni, és egy külön jegyzet
+pontosan ott lenne, ahol senki nem keresi. Ugyanaz az elv, amiért a `--check` kapu és nem
+jelentés: a struktúra emlékezik, a szándék nem.

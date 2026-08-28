@@ -535,11 +535,32 @@ Harnessenként egy a három közül, leírva:
 1. **Saját fixtúrát épít** (a purge nem érinti) -- nincs teendő.
 2. **Élő sort választ, de tud sajátot építeni** -- át kell írni a purge ELŐTT, nem utána.
    Utána ugyanaz a munka, csak közben valaki adatvesztést gyanít.
-3. **A premisszája szűnik meg** -- akkor nyugdíjazás, nem újratervezés. A 2026-08-27-i
-   membership-migrációs harnessek példája: egy egyirányú migrációt bizonyítottak, ami már
-   lefutott éles adaton; szintetikus bemeneten újra "bizonyítani" karbantartási költség
-   védelmi érték nélkül. A fájl maradjon, a leírt bizonyítékával -- egy történelmi bizonyíték
-   értéke a leírásában van, nem abban, hogy zöldre fut.
+3. **A premisszája szűnik meg** -- akkor nyugdíjazás, nem újratervezés: egy történelmi
+   bizonyíték értéke a leírásában van, nem abban, hogy zöldre fut. A fájl maradjon a leírt
+   bizonyítékával, de kerüljön ki a futtatható készletből.
+
+   **ÉS IDE ÍRVA A SAJÁT HIBÁM, mert ez a három kimenet közül a legveszélyesebb.**
+   Példaként eredetileg a két 2026-08-27-i membership-migrációs harness került ide
+   (`verify_project_level_membership.sh`, `verify_project_member_frontend.sh`): egyirányú
+   migrációt bizonyítanak, ami már lefutott éles adaton, tehát "nincs mit védeniük".
+   **A példa MEGDŐLT, még aznap.** case megmérte: a harnessek élnek, újraépítve 22/22 és
+   10/10 zölddel, és az egyikük nem is migráció-teszt, hanem valódi login + kattintás +
+   screenshot UI-regresszió. A bukásuk oka egyetlen sor volt egy régi updatescriptben
+   (`CREATE UNIQUE INDEX` `IF NOT EXISTS` nélkül -- a sweep 319 updatescriptből 30 ilyet
+   talált), nem a "klónoz és újra-migrál" minta, amit kilenc másik harness ugyanígy használ
+   gond nélkül. A rebuild ráadásul két ismeretlen hibát is felszínre hozott.
+
+   Hogyan jutottam a téves diagnózisra: a harnessek **leírását** vettem át egy peertől, és
+   arra hoztam döntést anélkül, hogy megnyitottam volna a fájlokat. Az érv jól hangzott, a
+   koordinátor emiatt visszavonta a saját -- helyes -- ellenkező utasítását. Két egyetértő
+   vélemény, amit egyikünk sem mért meg: az egyetértés megerősítésnek látszott, pedig
+   ugyanaz a nem-mért feltevés volt kétszer.
+
+   **Ezért marad itt a megdőlt példa, csere helyett:** a "megszűnt a premisszája" diagnózist
+   MAGÁT is meg kell mérni. A másik két kimenetnél a tévedés ára fölösleges munka; itt
+   működő, védelmet adó kódot dobsz ki, és a hiányát csak akkor veszed észre, amikor már
+   nincs, aki jelezzen. Ha ehhez a ponthoz nyúlsz: nyisd meg a harnesst és futtasd le --
+   mit állít valójában, és tényleg nincs-e már mit védenie.
 
 ### MIÉRT IDE, ÉS NEM KÜLÖN JEGYZETBE
 

@@ -14,6 +14,7 @@ import {
   getHeartbeatKanbanSummary,
 } from '../../db.js'
 import { normalizeKanbanRefs } from '../kanban-ref-normalize.js'
+import { checkKanbanPatchFields, KANBAN_PATCH_WRITABLE_FIELDS } from '../kanban-patch-fields.js'
 import { OWNER_NAME, BOT_NAME, MAIN_AGENT_ID, STORE_DIR, WEB_HOST, WEB_PORT, KANBAN_LABEL_COLORS } from '../../config.js'
 import { listAgentNames, readAgentDisplayName } from '../agent-config.js'
 import { isAgentRunning } from '../agent-process.js'
@@ -267,10 +268,34 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
   // the method name said otherwise. A PATCH used to fall through to the router's generic
   // 404 "Not found", which reads as "no such card" and sends the caller looking for a
   // wrong id instead of a wrong verb (tars, card infra-kanban-api-patch-notfound).
+  // GET a single card. The POST above hands back an id, and reading that id straight back
+  // is the next natural step -- but this pattern only ever matched PUT/PATCH and DELETE, so
+  // a GET fell through to the router's generic "Not found", which reads as "no such card"
+  // rather than "no such endpoint" and sends the caller hunting for a wrong id. Shaped like
+  // the list route: the card with its labels embedded (tars, card 3c584e29).
+  if (kanbanCardMatch && method === 'GET') {
+    const id = decodeURIComponent(kanbanCardMatch[1])
+    const card = getKanbanCard(id)
+    if (!card) { json(res, { error: 'Kártya nem található' }, 404); return true }
+    json(res, { ...card, labels: getLabelsForCard(id) })
+    return true
+  }
+
   if (kanbanCardMatch && (method === 'PUT' || method === 'PATCH')) {
     const id = decodeURIComponent(kanbanCardMatch[1])
     const body = await readBody(req)
     const data = JSON.parse(body.toString())
+    // Refuse a field the UPDATE cannot write, rather than absorbing it into the merge and
+    // answering ok:true (see kanban-patch-fields.ts for the incident this closes).
+    const fieldCheck = checkKanbanPatchFields(data)
+    if (!fieldCheck.ok) {
+      json(res, {
+        error: fieldCheck.message,
+        unknown_fields: fieldCheck.rejected,
+        allowed_fields: KANBAN_PATCH_WRITABLE_FIELDS,
+      }, 400)
+      return true
+    }
     if (updateKanbanCard(id, data)) { json(res, { ok: true }); return true }
     json(res, { error: 'Kártya nem található' }, 404)
     return true

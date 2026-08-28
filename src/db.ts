@@ -1735,15 +1735,24 @@ export function createKanbanCard(card: {
   )
 }
 
+// Which fields a PATCH may write is decided in web/kanban-patch-fields.ts (kept next to
+// the HTTP layer that enforces it, same as agent-put-fields.ts). This function still merges
+// whatever it is handed -- the route is what refuses an unknown field.
 export function updateKanbanCard(id: string, fields: Partial<Omit<KanbanCard, 'id' | 'created_at'>>): boolean {
   const card = getKanbanCard(id)
   if (!card) return false
   const now = Math.floor(Date.now() / 1000)
   const f = { ...card, ...fields, updated_at: now }
-  return db.prepare(
+  db.prepare(
     `UPDATE kanban_cards SET title=?, description=?, status=?, assignee=?, priority=?, project=?, parent_id=?, due_date=?, sort_order=?, updated_at=?, archived_at=?
      WHERE id=?`
-  ).run(f.title, f.description, f.status, f.assignee, f.priority, f.project, f.parent_id, f.due_date, f.sort_order, f.updated_at, f.archived_at, id).changes > 0
+  ).run(f.title, f.description, f.status, f.assignee, f.priority, f.project, f.parent_id, f.due_date, f.sort_order, f.updated_at, f.archived_at, id)
+  // Deliberately NOT `.changes > 0`. updated_at is set on every run, so .changes was
+  // ALWAYS 1 and the boolean only ever meant "the row exists" -- which getKanbanCard()
+  // above already established. Returning it as if it meant "something changed" is what
+  // let a no-op report success. The one thing this return can honestly say is: the card
+  // existed and the write ran.
+  return true
 }
 
 export function getChildCards(parentId: string): KanbanCard[] {

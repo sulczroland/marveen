@@ -23,8 +23,9 @@ import { FLEET_OAUTH_TOKEN_PATH } from './agent-process.js'
 //   - opt-in flag (default OFF): nothing happens without CLAUDE_CREDENTIALS_GUARD;
 //   - Linux only (macOS has no credentials.json);
 //   - only when a VALID setup-token exists -- structural check plus a cached
-//     live test (a real `claude -p` call, run once per token value, keyed by
-//     the token hash so a healthy token is not re-tested on every launch);
+//     live test (a real `claude -p` call, cached by token value AND time, so a
+//     healthy token is not re-tested on every launch but a stamp cannot outlive
+//     the credential it vouches for);
 //   - idempotent, and reversible (mv .bak back).
 // If any guard fails, the credentials.json is left untouched.
 //
@@ -33,8 +34,9 @@ import { FLEET_OAUTH_TOKEN_PATH } from './agent-process.js'
 
 const HOME_CREDENTIALS = join(homedir(), '.claude', '.credentials.json')
 const BAK_CREDENTIALS = HOME_CREDENTIALS + '.bak'
-// sha256(token) of the last token that PASSED the live test. Lets a healthy
-// token skip the (network) re-test on subsequent launches.
+// Record of the last token that PASSED the live test. Lets a healthy token skip
+// the (network) re-test on subsequent launches. See the stamp section below for
+// why it carries a TIME component and not just the token hash.
 const VERIFIED_STAMP = join(STORE_DIR, '.claude-oauth-token.verified')
 const OAUTH_TOKEN_RX = /^sk-ant-oat01-[A-Za-z0-9_-]{40,}$/
 const LIVE_TEST_MODEL = 'claude-haiku-4-5-20251001'
@@ -44,9 +46,9 @@ export function credentialsGuardEnabled(): boolean {
   return process.env['CLAUDE_CREDENTIALS_GUARD'] === '1'
 }
 
-function readFleetToken(): string | null {
+function readFleetToken(tokenPath: string = FLEET_OAUTH_TOKEN_PATH): string | null {
   try {
-    const t = readFileSync(FLEET_OAUTH_TOKEN_PATH, 'utf-8').trim()
+    const t = readFileSync(tokenPath, 'utf-8').trim()
     return t.length > 0 ? t : null
   } catch { return null }
 }
@@ -60,9 +62,82 @@ function tokenHash(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
-function readVerifiedHash(): string | null {
-  try { return readFileSync(VERIFIED_STAMP, 'utf-8').trim() || null } catch { return null }
+// --- The verified stamp (token value AND time) --------------------------------
+//
+// 2026-08-28: the stamp used to be the bare sha256 of the token, keyed to the
+// token VALUE and to nothing else. A token verified at 09:00 therefore stayed
+// "validated-cached" forever -- when it expired at noon, the boot pass kept
+// answering validated-cached, never probed, never quarantined, and every newly
+// launched agent 401'd while the guard reported a healthy credential. A stamp
+// that cannot go stale is not a cache, it is a lie with a timestamp missing.
+//
+// The stamp now carries when the verification happened and, when the issuer
+// told us, when the credential itself dies:
+//   { "hash": "<sha256>", "verifiedAt": <ms>, "expiresAt": <ms|null> }
+// Freshness rule (conservative on every unknown):
+//   - hash must match the token currently in the fleet file;
+//   - expiresAt known -> the stamp is stale once we are within EXPIRY_SKEW_MS
+//     of it (do not trust a credential that dies mid-launch);
+//   - expiresAt unknown -> the stamp is stale after MAX_AGE_MS;
+//   - unparseable, or the LEGACY bare-hash format -> stale (age unknown, so we
+//     re-probe once; the cost is one probe, the alternative is the bug above).
+// Stale never means "dead": it only means the cache cannot answer, so the
+// caller runs the live probe and lets its three-way result decide.
+
+/** Re-verify at least this often when the credential's own expiry is unknown. */
+export const VERIFIED_STAMP_MAX_AGE_MS = 6 * 60 * 60 * 1000
+/** Treat a credential expiring within this window as already stale. */
+export const VERIFIED_STAMP_EXPIRY_SKEW_MS = 5 * 60 * 1000
+
+export type VerifiedStamp = { hash: string; verifiedAt: number; expiresAt: number | null }
+
+/** Parse a stamp file body. Returns null for the legacy bare-hash form. */
+export function parseVerifiedStamp(raw: string): VerifiedStamp | null {
+  const text = raw.trim()
+  if (!text) return null
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { return null } // legacy bare hash -> unknown age -> stale
+  if (!parsed || typeof parsed !== 'object') return null
+  const o = parsed as { hash?: unknown; verifiedAt?: unknown; expiresAt?: unknown }
+  if (typeof o.hash !== 'string' || !o.hash) return null
+  if (typeof o.verifiedAt !== 'number' || !Number.isFinite(o.verifiedAt)) return null
+  const expiresAt = typeof o.expiresAt === 'number' && Number.isFinite(o.expiresAt) ? o.expiresAt : null
+  return { hash: o.hash, verifiedAt: o.verifiedAt, expiresAt }
 }
+
+/** Pure freshness decision. Exported for tests. */
+export function stampIsCurrent(stamp: VerifiedStamp | null, expectedHash: string, nowMs: number): boolean {
+  if (!stamp) return false
+  if (stamp.hash !== expectedHash) return false
+  if (stamp.verifiedAt > nowMs + VERIFIED_STAMP_EXPIRY_SKEW_MS) return false // clock moved back / forged future stamp
+  if (stamp.expiresAt !== null) return nowMs < stamp.expiresAt - VERIFIED_STAMP_EXPIRY_SKEW_MS
+  return nowMs - stamp.verifiedAt < VERIFIED_STAMP_MAX_AGE_MS
+}
+
+function readVerifiedStamp(stampPath: string): VerifiedStamp | null {
+  try { return parseVerifiedStamp(readFileSync(stampPath, 'utf-8')) } catch { return null }
+}
+
+/** True only if the stamp vouches for THIS token AND has not gone stale. */
+function tokenIsStampedFresh(token: string, paths: GuardPaths, nowMs: number): boolean {
+  return stampIsCurrent(readVerifiedStamp(paths.verifiedStamp), tokenHash(token), nowMs)
+}
+
+// --- Path injection ------------------------------------------------------------
+//
+// The lifecycle functions rename/delete real files under store/. Tests must be
+// able to drive them without touching the live fleet token, so the paths are
+// injectable; production callers pass nothing and get the real ones.
+
+export type GuardPaths = { fleetToken: string; verifiedStamp: string; homeCredentials: string }
+function guardPaths(override?: Partial<GuardPaths>): GuardPaths {
+  return {
+    fleetToken: override?.fleetToken ?? FLEET_OAUTH_TOKEN_PATH,
+    verifiedStamp: override?.verifiedStamp ?? VERIFIED_STAMP,
+    homeCredentials: override?.homeCredentials ?? HOME_CREDENTIALS,
+  }
+}
+export type GuardOpts = { paths?: Partial<GuardPaths>; nowMs?: number }
 
 /**
  * Live-test a token exactly like the runbook step 5: an isolated CLAUDE_CONFIG_DIR
@@ -100,11 +175,10 @@ function tokenIsValid(claudeBin: string): boolean {
   const token = readFleetToken()
   if (!token) { logger.warn('credentials-guard: no fleet setup-token (store/.claude-oauth-token); leaving credentials.json untouched'); return false }
   if (!looksLikeSetupToken(token)) { logger.warn('credentials-guard: fleet token is not a well-formed setup-token; leaving credentials.json untouched'); return false }
-  const h = tokenHash(token)
-  if (readVerifiedHash() === h) return true
-  logger.info('credentials-guard: live-testing the fleet setup-token (once per token value)')
+  if (tokenIsStampedFresh(token, guardPaths(), Date.now())) return true
+  logger.info('credentials-guard: live-testing the fleet setup-token (stamp missing or stale)')
   if (!liveTestToken(token, claudeBin)) { logger.warn('credentials-guard: fleet token failed the live test; leaving credentials.json untouched'); return false }
-  try { writeFileSync(VERIFIED_STAMP, h + '\n', { mode: 0o600 }) } catch { /* stamp is an optimisation; a write failure only costs a re-test */ }
+  stampTokenVerified(token)
   return true
 }
 
@@ -164,9 +238,23 @@ export async function liveProbeAuth(envOverride: Record<string, string>, claudeB
   }
 }
 
-/** Record a token as live-verified (skips future re-tests). Exported for the wizard. */
-export function stampTokenVerified(token: string): void {
-  try { writeFileSync(VERIFIED_STAMP, tokenHash(token) + '\n', { mode: 0o600 }) } catch { /* optimisation only */ }
+/**
+ * Record a token as live-verified. The stamp expires: pass the credential's own
+ * expiresAt when it is known (the shared credentials.json carries one), else the
+ * stamp ages out after VERIFIED_STAMP_MAX_AGE_MS. Exported for the wizard.
+ */
+export function stampTokenVerified(
+  token: string,
+  opts?: { expiresAt?: number | null; nowMs?: number; stampPath?: string },
+): void {
+  const stamp: VerifiedStamp = {
+    hash: tokenHash(token),
+    verifiedAt: opts?.nowMs ?? Date.now(),
+    expiresAt: typeof opts?.expiresAt === 'number' && Number.isFinite(opts.expiresAt) ? opts.expiresAt : null,
+  }
+  try {
+    writeFileSync(opts?.stampPath ?? VERIFIED_STAMP, JSON.stringify(stamp) + '\n', { mode: 0o600 })
+  } catch { /* optimisation only */ }
 }
 
 // --- Fleet-token promotion + lifecycle ----------------------------------------
@@ -212,24 +300,27 @@ export function isPromotableSetupCredential(
 export type FleetTokenSyncResult =
   | 'fleet-token-present' | 'no-credentials' | 'not-setup-token' | 'live-test-failed' | 'synced' | 'error'
 
-export async function syncFleetTokenFromSharedCredentials(claudeBin?: string): Promise<FleetTokenSyncResult> {
+export async function syncFleetTokenFromSharedCredentials(claudeBin?: string, opts?: GuardOpts): Promise<FleetTokenSyncResult> {
+  const paths = guardPaths(opts?.paths)
+  const nowMs = opts?.nowMs ?? Date.now()
   try {
-    if (readFleetToken()) return 'fleet-token-present'
+    if (readFleetToken(paths.fleetToken)) return 'fleet-token-present'
     let cred: { accessToken?: string; expiresAt?: number } = {}
     try {
-      const parsed = JSON.parse(readFileSync(HOME_CREDENTIALS, 'utf-8')) as { claudeAiOauth?: { accessToken?: string; expiresAt?: number } }
+      const parsed = JSON.parse(readFileSync(paths.homeCredentials, 'utf-8')) as { claudeAiOauth?: { accessToken?: string; expiresAt?: number } }
       cred = parsed?.claudeAiOauth ?? {}
     } catch { return 'no-credentials' }
-    if (!isPromotableSetupCredential(cred, Date.now())) return 'not-setup-token'
+    if (!isPromotableSetupCredential(cred, nowMs)) return 'not-setup-token'
     const accessToken = (cred.accessToken ?? '').trim()
     logger.info('credentials-guard: found a long-lived terminal-pasted setup-token in ~/.claude/.credentials.json with no fleet token file; live-probing before promoting it')
     if ((await liveProbeAuth({ CLAUDE_CODE_OAUTH_TOKEN: accessToken }, claudeBin)) !== 'ok') {
       logger.warn('credentials-guard: setup-token in credentials.json did not pass the live probe; not promoted')
       return 'live-test-failed'
     }
-    writeFileSync(FLEET_OAUTH_TOKEN_PATH, accessToken, { mode: 0o600 })
-    stampTokenVerified(accessToken)
-    logger.warn({ to: FLEET_OAUTH_TOKEN_PATH }, 'credentials-guard: promoted the setup-token from ~/.claude/.credentials.json to the fleet token file; per-agent config isolation is now active for newly launched sub-agents')
+    writeFileSync(paths.fleetToken, accessToken, { mode: 0o600 })
+    // The credential told us when it dies -- stamp with that, not with a guess.
+    stampTokenVerified(accessToken, { expiresAt: cred.expiresAt ?? null, nowMs, stampPath: paths.verifiedStamp })
+    logger.warn({ to: paths.fleetToken }, 'credentials-guard: promoted the setup-token from ~/.claude/.credentials.json to the fleet token file; per-agent config isolation is now active for newly launched sub-agents')
     return 'synced'
   } catch (err) {
     logger.warn({ err }, 'credentials-guard: fleet-token sync failed (continuing)')
@@ -249,15 +340,16 @@ export async function syncFleetTokenFromSharedCredentials(claudeBin?: string): P
 // Lazy: FLEET_OAUTH_TOKEN_PATH comes through the agent-process <-> guard
 // import cycle, so a module-level concatenation evaluates in the TDZ and
 // crashes boot (ReferenceError; found live on the round-2 verify deploy).
-const badFleetTokenPath = () => FLEET_OAUTH_TOKEN_PATH + '.bad'
+const badFleetTokenPath = (tokenPath: string = FLEET_OAUTH_TOKEN_PATH) => tokenPath + '.bad'
 
-export function quarantineFleetToken(reasonLabel: string): boolean {
+export function quarantineFleetToken(reasonLabel: string, opts?: GuardOpts): boolean {
+  const paths = guardPaths(opts?.paths)
   try {
-    if (!existsSync(FLEET_OAUTH_TOKEN_PATH)) return false
-    renameSync(FLEET_OAUTH_TOKEN_PATH, badFleetTokenPath())
-    try { rmSync(VERIFIED_STAMP, { force: true }) } catch { /* best effort */ }
+    if (!existsSync(paths.fleetToken)) return false
+    renameSync(paths.fleetToken, badFleetTokenPath(paths.fleetToken))
+    try { rmSync(paths.verifiedStamp, { force: true }) } catch { /* best effort */ }
     logger.error(
-      { to: badFleetTokenPath(), reason: reasonLabel },
+      { to: badFleetTokenPath(paths.fleetToken), reason: reasonLabel },
       'credentials-guard: QUARANTINED the fleet token (dead on live probe); newly launched agents fall back to shared-file auth. Restore with mv if this was a false positive.',
     )
     return true
@@ -274,12 +366,13 @@ export function quarantineFleetToken(reasonLabel: string): boolean {
  * token that was valid at write time but got revoked later. 'inconclusive'
  * (network flake / no binary) never quarantines.
  */
-export async function quarantineFleetTokenIfDead(claudeBin?: string): Promise<'no-token' | 'healthy' | 'quarantined' | 'inconclusive'> {
-  const token = readFleetToken()
+export async function quarantineFleetTokenIfDead(claudeBin?: string, opts?: GuardOpts): Promise<'no-token' | 'healthy' | 'quarantined' | 'inconclusive'> {
+  const paths = guardPaths(opts?.paths)
+  const token = readFleetToken(paths.fleetToken)
   if (!token) return 'no-token'
   const probe = await liveProbeAuth({ CLAUDE_CODE_OAUTH_TOKEN: token }, claudeBin)
-  if (probe === 'ok') { stampTokenVerified(token); return 'healthy' }
-  if (probe === 'auth-rejected') { quarantineFleetToken('reauth-healer: agent 401 + fleet token failed live probe'); return 'quarantined' }
+  if (probe === 'ok') { stampTokenVerified(token, { nowMs: opts?.nowMs, stampPath: paths.verifiedStamp }); return 'healthy' }
+  if (probe === 'auth-rejected') { quarantineFleetToken('reauth-healer: agent 401 + fleet token failed live probe', opts); return 'quarantined' }
   return 'inconclusive'
 }
 
@@ -294,17 +387,21 @@ export async function quarantineFleetTokenIfDead(claudeBin?: string): Promise<'n
  */
 export type FleetTokenBootPassResult = FleetTokenSyncResult | 'validated' | 'validated-cached' | 'quarantined' | 'validate-inconclusive' | 'malformed-left-alone'
 
-export async function fleetTokenBootPass(claudeBin?: string): Promise<FleetTokenBootPassResult> {
-  const token = readFleetToken()
-  if (!token) return syncFleetTokenFromSharedCredentials(claudeBin)
+export async function fleetTokenBootPass(claudeBin?: string, opts?: GuardOpts): Promise<FleetTokenBootPassResult> {
+  const paths = guardPaths(opts?.paths)
+  const nowMs = opts?.nowMs ?? Date.now()
+  const token = readFleetToken(paths.fleetToken)
+  if (!token) return syncFleetTokenFromSharedCredentials(claudeBin, opts)
   if (!looksLikeSetupToken(token)) {
     logger.warn('credentials-guard: fleet token file content is not a well-formed setup-token; leaving it alone (operator-managed?)')
     return 'malformed-left-alone'
   }
-  if (readVerifiedHash() === tokenHash(token)) return 'validated-cached'
+  // A STALE stamp is not a pass: it only means the cache cannot answer, so the
+  // probe below decides (and a dead token gets quarantined instead of cached).
+  if (tokenIsStampedFresh(token, paths, nowMs)) return 'validated-cached'
   const probe = await liveProbeAuth({ CLAUDE_CODE_OAUTH_TOKEN: token }, claudeBin)
-  if (probe === 'ok') { stampTokenVerified(token); return 'validated' }
-  if (probe === 'auth-rejected') { quarantineFleetToken('boot validation: live probe auth-rejected'); return 'quarantined' }
+  if (probe === 'ok') { stampTokenVerified(token, { nowMs, stampPath: paths.verifiedStamp }); return 'validated' }
+  if (probe === 'auth-rejected') { quarantineFleetToken('boot validation: live probe auth-rejected', opts); return 'quarantined' }
   return 'validate-inconclusive'
 }
 

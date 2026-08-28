@@ -153,3 +153,164 @@ describe('classifyAuthProbe', () => {
     expect(classifyAuthProbe({ ran: true, exitedNonZero: false, output: 'I cannot comply' })).toBe('inconclusive')
   })
 })
+
+// 2026-08-28: the verified stamp used to be the bare sha256 of the token --
+// keyed to the token VALUE and to nothing else. A short-lived token stamped
+// green at 09:00 stayed "validated-cached" after it expired at noon: the boot
+// pass never re-probed, never quarantined, and every new agent launch 401'd
+// while the guard reported health. The stamp now carries time.
+describe('verified stamp freshness (pure)', () => {
+  const NOW = 1_787_000_000_000
+  const HOUR = 60 * 60 * 1000
+  const hash = 'a'.repeat(64)
+
+  it('parses the JSON form and rejects the LEGACY bare-hash form (unknown age -> stale)', async () => {
+    const { parseVerifiedStamp } = await import('../web/claude-credentials-guard.js')
+    expect(parseVerifiedStamp(JSON.stringify({ hash, verifiedAt: NOW, expiresAt: null }))).toEqual({ hash, verifiedAt: NOW, expiresAt: null })
+    expect(parseVerifiedStamp(hash + '\n')).toBeNull()
+    expect(parseVerifiedStamp('')).toBeNull()
+    expect(parseVerifiedStamp('{"hash":"x"}')).toBeNull() // no verifiedAt
+  })
+
+  it('fresh when the hash matches and the stamp is young (no expiry known)', async () => {
+    const { stampIsCurrent } = await import('../web/claude-credentials-guard.js')
+    expect(stampIsCurrent({ hash, verifiedAt: NOW - HOUR, expiresAt: null }, hash, NOW)).toBe(true)
+  })
+
+  it('STALE once older than the max age when the credential expiry is unknown', async () => {
+    const { stampIsCurrent, VERIFIED_STAMP_MAX_AGE_MS } = await import('../web/claude-credentials-guard.js')
+    expect(stampIsCurrent({ hash, verifiedAt: NOW - VERIFIED_STAMP_MAX_AGE_MS, expiresAt: null }, hash, NOW)).toBe(false)
+    expect(stampIsCurrent({ hash, verifiedAt: NOW - VERIFIED_STAMP_MAX_AGE_MS + 1, expiresAt: null }, hash, NOW)).toBe(true)
+  })
+
+  it('uses the credential own expiry when known: dead credential -> stale even if just stamped', async () => {
+    const { stampIsCurrent } = await import('../web/claude-credentials-guard.js')
+    // Stamped one minute ago, but the token itself expired an hour ago.
+    expect(stampIsCurrent({ hash, verifiedAt: NOW - 60_000, expiresAt: NOW - HOUR }, hash, NOW)).toBe(false)
+    // Long-lived credential, old stamp: still fresh (expiry beats max-age).
+    expect(stampIsCurrent({ hash, verifiedAt: NOW - 30 * 24 * HOUR, expiresAt: NOW + 300 * 24 * HOUR }, hash, NOW)).toBe(true)
+  })
+
+  it('is stale inside the skew window before expiry (never hand out a credential dying mid-launch)', async () => {
+    const { stampIsCurrent, VERIFIED_STAMP_EXPIRY_SKEW_MS } = await import('../web/claude-credentials-guard.js')
+    expect(stampIsCurrent({ hash, verifiedAt: NOW, expiresAt: NOW + VERIFIED_STAMP_EXPIRY_SKEW_MS - 1 }, hash, NOW)).toBe(false)
+    expect(stampIsCurrent({ hash, verifiedAt: NOW, expiresAt: NOW + VERIFIED_STAMP_EXPIRY_SKEW_MS + 1 }, hash, NOW)).toBe(true)
+  })
+
+  it('still requires the hash to match the token in hand, and rejects a future-dated stamp', async () => {
+    const { stampIsCurrent } = await import('../web/claude-credentials-guard.js')
+    expect(stampIsCurrent({ hash, verifiedAt: NOW, expiresAt: null }, 'b'.repeat(64), NOW)).toBe(false)
+    expect(stampIsCurrent({ hash, verifiedAt: NOW + HOUR, expiresAt: null }, hash, NOW)).toBe(false)
+    expect(stampIsCurrent(null, hash, NOW)).toBe(false)
+  })
+})
+
+// NEGATIVE CONTROL, end to end: it is not enough to show that a VALID stamp is
+// accepted -- the bug was that an EXPIRED one was accepted too. These drive the
+// real fleetTokenBootPass against injected paths (never the live store/) and a
+// fake `claude` binary that hard-fails with the 401 signature, and assert on
+// what the pass DID: probe or no probe, quarantine or no quarantine.
+describe('fleetTokenBootPass: an expired stamp must NOT pass (negative control)', () => {
+  const HOUR = 60 * 60 * 1000
+  const token = 'sk-ant-oat01-' + 'A'.repeat(80)
+  let dir: string
+  let paths: { fleetToken: string; verifiedStamp: string; homeCredentials: string }
+  let fakeClaude: string
+  let probeMarker: string
+
+  const tokenSha = async () => {
+    const { createHash } = await import('node:crypto')
+    return createHash('sha256').update(token).digest('hex')
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'guard-stamp-'))
+    paths = {
+      fleetToken: join(dir, '.claude-oauth-token'),
+      verifiedStamp: join(dir, '.claude-oauth-token.verified'),
+      homeCredentials: join(dir, 'credentials.json'), // absent on purpose
+    }
+    probeMarker = join(dir, 'probe-ran')
+    fakeClaude = join(dir, 'fake-claude.sh')
+    // Fails exactly like a revoked credential does (bug-3 signature).
+    writeFileSync(fakeClaude, '#!/bin/sh\ntouch "' + probeMarker + '"\n'
+      + 'echo \'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"Invalid bearer token"}}\' >&2\n'
+      + 'exit 1\n', { mode: 0o755 })
+    writeFileSync(paths.fleetToken, token, { mode: 0o600 })
+  })
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+
+  it('EXPIRED stamp (credential expiry in the past): probes, gets 401, QUARANTINES the token', async () => {
+    const now = 1_787_000_000_000
+    writeFileSync(paths.verifiedStamp, JSON.stringify({
+      hash: await tokenSha(), verifiedAt: now - 8 * HOUR, expiresAt: now - HOUR,
+    }))
+    const { fleetTokenBootPass } = await import('../web/claude-credentials-guard.js')
+    const r = await fleetTokenBootPass(fakeClaude, { paths, nowMs: now })
+    expect(r).toBe('quarantined')
+    expect(existsSync(probeMarker)).toBe(true)          // the probe actually ran
+    expect(existsSync(paths.fleetToken)).toBe(false)    // demoted...
+    expect(existsSync(paths.fleetToken + '.bad')).toBe(true)
+    expect(existsSync(paths.verifiedStamp)).toBe(false) // ...and the lying stamp is gone
+  })
+
+  it('AGED-OUT stamp (no expiry known, older than the max age): probes and quarantines', async () => {
+    const { VERIFIED_STAMP_MAX_AGE_MS, fleetTokenBootPass } = await import('../web/claude-credentials-guard.js')
+    const now = 1_787_000_000_000
+    writeFileSync(paths.verifiedStamp, JSON.stringify({
+      hash: await tokenSha(), verifiedAt: now - VERIFIED_STAMP_MAX_AGE_MS - 1, expiresAt: null,
+    }))
+    expect(await fleetTokenBootPass(fakeClaude, { paths, nowMs: now })).toBe('quarantined')
+    expect(existsSync(probeMarker)).toBe(true)
+  })
+
+  it('LEGACY bare-hash stamp (the old format): treated as stale, so it probes', async () => {
+    const now = 1_787_000_000_000
+    writeFileSync(paths.verifiedStamp, (await tokenSha()) + '\n')
+    const { fleetTokenBootPass } = await import('../web/claude-credentials-guard.js')
+    expect(await fleetTokenBootPass(fakeClaude, { paths, nowMs: now })).toBe('quarantined')
+    expect(existsSync(probeMarker)).toBe(true)
+  })
+
+  it('POSITIVE control: a fresh stamp short-circuits -- no probe, nothing touched', async () => {
+    const now = 1_787_000_000_000
+    writeFileSync(paths.verifiedStamp, JSON.stringify({
+      hash: await tokenSha(), verifiedAt: now - 60_000, expiresAt: now + 300 * 24 * HOUR,
+    }))
+    const { fleetTokenBootPass } = await import('../web/claude-credentials-guard.js')
+    expect(await fleetTokenBootPass(fakeClaude, { paths, nowMs: now })).toBe('validated-cached')
+    expect(existsSync(probeMarker)).toBe(false)
+    expect(existsSync(paths.fleetToken)).toBe(true)
+    expect(existsSync(paths.fleetToken + '.bad')).toBe(false)
+  })
+
+  it('a stamp for a DIFFERENT token does not vouch for this one', async () => {
+    const now = 1_787_000_000_000
+    writeFileSync(paths.verifiedStamp, JSON.stringify({ hash: 'f'.repeat(64), verifiedAt: now, expiresAt: null }))
+    const { fleetTokenBootPass } = await import('../web/claude-credentials-guard.js')
+    expect(await fleetTokenBootPass(fakeClaude, { paths, nowMs: now })).toBe('quarantined')
+    expect(existsSync(probeMarker)).toBe(true)
+  })
+})
+
+describe('stampTokenVerified writes a time-carrying stamp', () => {
+  let dir: string
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }) })
+
+  it('records verifiedAt and the credential expiry, and the result reads back as fresh', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'guard-stampwrite-'))
+    const stampPath = join(dir, '.verified')
+    const token = 'sk-ant-oat01-' + 'B'.repeat(80)
+    const now = 1_787_000_000_000
+    const { stampTokenVerified, parseVerifiedStamp, stampIsCurrent } = await import('../web/claude-credentials-guard.js')
+    stampTokenVerified(token, { expiresAt: now + 365 * 24 * 60 * 60 * 1000, nowMs: now, stampPath })
+    const stamp = parseVerifiedStamp(readFileSync(stampPath, 'utf-8'))
+    expect(stamp?.verifiedAt).toBe(now)
+    expect(stamp?.expiresAt).toBe(now + 365 * 24 * 60 * 60 * 1000)
+    const { createHash } = await import('node:crypto')
+    const h = createHash('sha256').update(token).digest('hex')
+    expect(stampIsCurrent(stamp, h, now + 60_000)).toBe(true)
+    // ...and it does NOT stay fresh past the credential expiry.
+    expect(stampIsCurrent(stamp, h, now + 400 * 24 * 60 * 60 * 1000)).toBe(false)
+  })
+})

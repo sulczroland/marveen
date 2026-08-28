@@ -50,3 +50,34 @@ export function checkKanbanPatchFields(fields: Record<string, unknown>): KanbanP
     message: `Ismeretlen mező: ${parts.join(', ')}. Írható mezők: ${allowed.join(', ')}`,
   }
 }
+
+// ---------------------------------------------------------------------------------------
+// PUT /api/kanban/labels/:id -- same rule, same shape, one module. Kept here rather than in
+// a second file so there is ONE place that answers "which fields may this part of the kanban
+// API write"; two files with the same rule in two shapes is what we are trying to avoid.
+//
+// The label route's exposure is NOT identical to the card route's, and the difference matters
+// (measured 2026-08-28 while implementing this): the route destructures { name, color } and
+// hands updateLabel() only those two, so an unknown key never reaches the {...row, ...fields}
+// merge in db.ts. The card route passed the raw body straight through; this one does not.
+//
+// The SYMPTOM survives that difference in two forms, which is why this exists anyway:
+//   1. A misspelled key (e.g. {"nev":"Sürgős"}) simply produces an EMPTY fields object. The
+//      UPDATE still runs with the old values, sqlite still reports a changed row, and the
+//      caller gets ok:true for a write that changed nothing. Same lie, one layer up.
+//   2. An unknown COLOR was silently replaced with the first palette entry. You asked for
+//      blue, you got whatever is first in the list, and the response said ok. A silent
+//      substitution on a value is the same class as a silent drop on a key: the caller
+//      believes something that is not true, and only a human looking at the board finds out.
+export const LABEL_PUT_WRITABLE_FIELDS = ['name', 'color'] as const
+
+export function checkLabelPutFields(fields: Record<string, unknown>): KanbanPatchFieldCheck {
+  const allowed = LABEL_PUT_WRITABLE_FIELDS as readonly string[]
+  const rejected = Object.keys(fields).filter((k) => !allowed.includes(k))
+  if (rejected.length === 0) return { ok: true }
+  return {
+    ok: false,
+    rejected,
+    message: `Ismeretlen mező: ${rejected.join(', ')}. Írható mezők: ${allowed.join(', ')}`,
+  }
+}

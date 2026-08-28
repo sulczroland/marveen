@@ -1952,7 +1952,25 @@ async function renderCardLabelsSection(card) {
     newNameInput.value = ''
   }
 
-  const palette = window._marveen?.kanbanLabels?.colors || ['#64748b']
+  // No invented fallback colour. This used to be `|| ['#64748b']`, which guesses a hex the
+  // server may not accept: KANBAN_LABEL_COLORS is configurable (config.ts), so on a palette
+  // without that hex every label created through this form would carry a colour the server
+  // never offered -- and the POST endpoint silently substitutes its own instead of refusing.
+  // It works today only because #64748b happens to sit in the DEFAULT palette: an accidental
+  // match between two independent values, which is exactly the kind that breaks silently the
+  // day someone sets KANBAN_LABEL_COLORS. If the palette did not arrive, say so rather than
+  // pick for the user (tars, marveen-label-post-silent-color-substitution-20260828).
+  const palette = window._marveen?.kanbanLabels?.colors
+  if (!Array.isArray(palette) || palette.length === 0) {
+    newColorsEl.innerHTML = ''
+    const warn = document.createElement('span')
+    warn.style.cssText = 'font-size:13px;color:var(--muted);'
+    warn.textContent = 'A színpaletta nem érhető el, címke most nem hozható létre.'
+    newColorsEl.appendChild(warn)
+    newSaveBtn.disabled = true
+    return
+  }
+  newSaveBtn.disabled = false
   newColorsEl.innerHTML = ''
   let selectedColor = palette[0]
   palette.forEach((color, i) => {
